@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - firebase-config.js
+      - firebase-backend.js
       - firebase-database.rules.json
       - .github/workflows/firebase-smoke.yml
   workflow_dispatch:
@@ -69,7 +70,7 @@ jobs:
           session = {
               'meta': {'sessionId': sid, 'sessionName': 'CI smoke test', 'active': True, 'version': '1.1.1'},
               'settings': {'mode': 'smoke'},
-              'private': {'ownerUid': teacher_uid, 'recoveryKey': 'SMOKEKEY1234'},
+              'private': {'ownerUid': teacher_uid, 'recoveryKey': secrets.token_hex(32)},
               'publicPoints': {},
               'privateRoster': {},
               'claims': {}
@@ -106,6 +107,12 @@ jobs:
 
               db('PUT', f'sessions/{sid}/privateRoster/{other_uid}', student_token, roster, (401, 403))
               print('PASS student cannot overwrite another roster record')
+              db('GET', f'sessions/{sid}/private', student_token, None, (401, 403))
+              db('PUT', f'sessions/{sid}/settings', student_token, {'mode':'denied'}, (401, 403))
+              db('PUT', f'sessions/{sid}/meta/active', student_token, False, (401, 403))
+              db('PUT', f'sessions/{sid}/private/ownerUid', student_token, student_uid, (401, 403))
+              db('PUT', f'sessions/{sid}/claims/{student_uid}', student_token, {'key':'wrong'}, (401, 403))
+              print('PASS participants cannot read host access or manage the session')
           finally:
               try:
                   db('DELETE', f'sessions/{sid}', teacher_token, None, (200,))

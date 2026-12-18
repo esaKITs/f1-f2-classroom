@@ -1,0 +1,1105 @@
+<!doctype html>
+<!--
+  esaKITs — F1–F2 Classroom
+  Modified for v1.3.0, classroom workflow and measurement items.
+  Copyright 2026 Tetsuya Esaki / esaKITs — Enhanced Smart AI Kits
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      https://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  If you modify and redistribute this file, retain the applicable copyright,
+  license, and attribution notices and add a prominent notice that you changed
+  this file, as required by Apache License 2.0.
+-->
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>F1–F2 Classroom v1.3.0</title>
+    <meta name="referrer" content="no-referrer" />
+    <link rel="stylesheet" href="analysis.css?v=1.3.0" />
+    <link rel="stylesheet" href="classroom.css?v=1.3.0" />
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+    <script defer src="https://www.gstatic.com/firebasejs/12.17.1/firebase-app-compat.js"></script>
+    <script defer src="https://www.gstatic.com/firebasejs/12.17.1/firebase-auth-compat.js"></script>
+    <script defer src="https://www.gstatic.com/firebasejs/12.17.1/firebase-database-compat.js"></script>
+  </head>
+  <body>
+    <header>
+      <a href="./" class="brand" aria-label="トップに戻る"
+        ><svg width="36" height="32" viewBox="0 0 36 32" aria-hidden="true">
+          <path
+            d="M3 14v4m6-10v16m6-21v26m6-18v10m6-15v20m6-13v6"
+            fill="none"
+            stroke="#66e2cd"
+            stroke-width="3.5"
+            stroke-linecap="round"
+          />
+        </svg>
+        <h1>F1–F2 Classroom</h1></a
+      >
+      <span class="tag">B-1 v1.3.0</span><span class="spacer"></span>
+      <span id="syncStat" class="syncstat" role="status"></span>
+      <a href="./" id="homeLink" class="hidden">授業一覧</a>
+    </header>
+    <main>
+      <div id="globalStatus" role="status"></div>
+      <section id="home" class="hidden narrow">
+        <div class="entrances">
+          <section class="create-entry">
+            <div class="eyebrow">
+              <svg viewBox="0 0 24 24"><path d="M3 16V4h18v12H3Zm9 0v5m-5 0 5-5 5 5M7 12l3-3 3 2 4-4" /></svg>教師
+            </div>
+            <h2>授業を主催する</h2>
+            <p>測定する母音や語を選んで、学生を招待します。</p>
+            <button class="primary" id="createClass">＋ 新しい授業を作る</button>
+          </section>
+          <section>
+            <div class="eyebrow">
+              <svg viewBox="0 0 24 24"><path d="m2 9 10-5 10 5-10 5L2 9Zm4 2v6q6 5 12 0v-6m4-2v7" /></svg>学生
+            </div>
+            <h2>授業に参加する</h2>
+            <p>教師から案内された授業コードを入力します。</p>
+            <form id="joinForm" class="row" novalidate>
+              <input
+                id="studentJoinCode"
+                type="text"
+                aria-label="授業コード"
+                autocomplete="off"
+                placeholder="授業コード"
+                maxlength="12"
+              />
+              <button id="studentJoinBtn">参加する</button>
+            </form>
+          </section>
+        </div>
+        <div class="historyTitle row">
+          <h2>最近の授業</h2>
+          <span class="spacer"></span><button class="link" id="recoverBtn">再開用キーで復旧</button>
+        </div>
+        <div id="historyList"></div>
+        <div class="privacy">
+          授業の履歴はこのブラウザーに保存されます。共用端末では使用後に履歴から削除してください。
+        </div>
+      </section>
+      <div id="teacherView" class="teacher-view hidden">
+        <section class="classbar">
+          <div class="row">
+            <h2 id="topStat" data-i18n-skip></h2>
+            <span id="statusPill" class="pill"></span
+            ><button id="statusPanel" class="link" aria-label="入力状況の詳細を表示">
+              <span>参加者</span> <b id="participantCount">0</b> <span>›</span>
+            </button>
+            <span class="spacer"></span><button id="openStudentBtn" class="link">学生画面を確認 ↗</button>
+          </div>
+          <nav class="row">
+            <button id="inviteBtn" class="primary">学生を招待</button><button id="editItems">測定項目</button>
+            <button id="classSettings">授業設定</button><button id="management">セッション管理</button>
+            <span class="spacer"></span
+            ><button id="analysisToggle" aria-expanded="false" aria-controls="analysis">詳細分析・書き出し</button>
+          </nav>
+        </section>
+        <div id="storageWarning" role="alert"></div>
+        <div id="teacherStatus" role="status"></div>
+        <div id="warning" role="alert"></div>
+        <div class="teacher-workspace">
+          <section class="teacher-primary">
+            <section class="card chart-card">
+              <div class="plotTools row">
+                <h2>F1–F2 母音空間</h2>
+                <div class="spacer"></div>
+                <label class="check" id="modelSwitch"
+                  ><input type="checkbox" checked id="showModel" />◇ モデル値</label
+                >
+                <label class="check"
+                  ><span>表示対象</span
+                  ><select id="sexFilter">
+                    <option value="all">全体</option>
+                    <option value="male">男性</option>
+                    <option value="female">女性</option>
+                  </select></label
+                >
+                <button id="fullscreenBtn" class="small">全画面</button>
+              </div>
+              <div class="body">
+                <div id="hostLegend" class="legend"></div>
+                <div class="chart-shell" id="teacherChartShell">
+                  <canvas id="teacherCanvas" aria-label="F1–F2 母音空間"></canvas
+                  ><button id="fullscreenExitBtn" class="small fullscreen-exit">全画面を終了</button>
+                </div>
+                <div
+                  id="chartResizer"
+                  class="chart-resizer"
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="グラフの高さを調整"
+                  title="ドラッグしてグラフの高さを変更"
+                ></div>
+
+                <div id="teacherPlotNote" class="tiny"></div>
+              </div>
+            </section>
+            <section class="card">
+              <h2>集計</h2>
+              <div class="body">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>言語</th>
+                      <th>母音</th>
+                      <th>n</th>
+                      <th>平均F1</th>
+                      <th>平均F2</th>
+                    </tr>
+                  </thead>
+                  <tbody id="summaryBody"></tbody>
+                </table>
+              </div>
+            </section>
+          </section>
+
+          <div
+            id="workspaceResizer"
+            class="workspace-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="グラフと設定欄の幅を調整"
+            title="ドラッグして右メニューの幅を変更"
+          ></div>
+
+          <aside class="control-rail" id="analysis" hidden>
+            <div class="row railHeading">
+              <b>詳細分析・書き出し</b><span class="spacer"></span
+              ><button id="hideAnalysis" class="small">閉じる</button>
+            </div>
+            <button id="saveSettingsBtn" class="soft full">表示設定を保存</button>
+            <div class="row railStats">
+              <span>全データ</span><b id="dataPointCount"></b><span>表示中</span><b id="visibleDataCount"></b
+              ><button class="small" id="statusDetailsBtn">入力状況</button>
+            </div>
+            <section class="card">
+              <h2>参照データ・保存</h2>
+              <div class="body stack">
+                <div class="muted">母語話者などの参照データをCSVで読み込み、クラスデータに重ねられます。</div>
+                <div class="ref-drop">
+                  <input id="refFile" type="file" accept=".csv,text/csv" />
+                  <div class="tiny">列：language, vowel, f1, f2（languageは省略可）</div>
+                </div>
+                <div id="refStatus" class="muted">未読込</div>
+                <div class="divider"></div>
+                <div class="section-title">図を書き出す</div>
+                <div class="compact-grid-2">
+                  <div>
+                    <div class="label">背景</div>
+                    <select id="exportBackground">
+                      <option value="white">白</option>
+                      <option value="transparent">透明</option>
+                    </select>
+                  </div>
+                  <div>
+                    <div class="label">PNG解像度</div>
+                    <select id="exportScale">
+                      <option value="2">2×</option>
+                      <option value="3" selected>3×（推奨）</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="export-actions">
+                  <button id="exportPngBtn">PNG保存</button><button id="exportSvgBtn">SVG保存</button
+                  ><button id="copyChartBtn">図をコピー</button><button id="ellipseEquationBtn">楕円の式</button>
+                </div>
+                <div class="export-note">図だけを書き出します。PNGは高解像度、SVGはベクター形式です。</div>
+                <div class="divider"></div>
+                <div class="section-title">データを書き出す</div>
+                <div class="rail-actions">
+                  <button id="exportCsvBtn">CSV保存</button><button id="exportXlsxBtn">Excel保存</button>
+                </div>
+              </div>
+            </section>
+
+            <section class="card">
+              <h2>表示</h2>
+              <div class="body display-grid">
+                <label><span class="label">★で強調するID</span><input type="text" id="highlightId" /></label>
+                <div>
+                  <div class="label">グラフスタイル</div>
+                  <select id="graphStyle">
+                    <option value="elegant">標準（上品）</option>
+                    <option value="high-visibility">高視認</option>
+                    <option value="simple">シンプル</option>
+                    <option value="custom">カスタム</option>
+                  </select>
+                </div>
+                <div class="display-checks">
+                  <label class="check"><input id="showPoints" type="checkbox" checked />個々の点</label
+                  ><label class="check"><input id="showMean" type="checkbox" checked />平均</label
+                  ><label class="check"><input id="showReference" type="checkbox" />参照データ</label
+                  ><label class="check"><input id="showLegend" type="checkbox" checked />凡例</label
+                  ><label class="check"><input id="showGrid" type="checkbox" checked />グリッド</label>
+                </div>
+                <div class="value-label-controls">
+                  <div class="label">F1/F2値を図上に表示</div>
+                  <div class="compact-grid-2">
+                    <select id="valueLabelMode">
+                      <option value="off">表示しない</option>
+                      <option value="mean">平均だけ</option>
+                      <option value="highlight">強調IDだけ</option>
+                      <option value="all">全データ</option></select
+                    ><select id="valueLabelFields">
+                      <option value="both">F1・F2</option>
+                      <option value="f1">F1のみ</option>
+                      <option value="f2">F2のみ</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="connection-controls">
+                  <div class="label">母音を線で結ぶ</div>
+                  <select id="connectMode">
+                    <option value="none">結ばない</option>
+                    <option value="mean">クラス平均</option>
+                    <option value="highlight">強調ID</option>
+                    <option value="both">平均＋強調ID</option>
+                  </select>
+                  <label class="check"><input id="referenceArrows" type="checkbox" />同じ音素の参照値へ矢印</label>
+                  <div class="tiny">表示中の母音だけを順に結び、3点以上なら最後から最初へ戻して閉じます。</div>
+                  <div class="divider"></div>
+                  <label class="check"
+                    ><input id="polygonCompareEnabled" type="checkbox" />2つの多角形を比較</label
+                  >
+                  <div class="compact-grid-2">
+                    <label
+                      ><span class="label">比較A</span
+                      ><select id="polygonSourceA">
+                        <option value="visibleMean">表示中の平均</option>
+                        <option value="classMean">クラス全体平均</option>
+                        <option value="maleMean">男性平均</option>
+                        <option value="femaleMean">女性平均</option>
+                        <option value="noanswerMean">回答しない平均</option>
+                        <option value="highlight">強調ID</option>
+                        <option value="referenceMean">参照データ平均</option>
+                      </select></label
+                    >
+                    <label
+                      ><span class="label">比較B</span
+                      ><select id="polygonSourceB">
+                        <option value="referenceMean">参照データ平均</option>
+                        <option value="classMean">クラス全体平均</option>
+                        <option value="visibleMean">表示中の平均</option>
+                        <option value="maleMean">男性平均</option>
+                        <option value="femaleMean">女性平均</option>
+                        <option value="noanswerMean">回答しない平均</option>
+                        <option value="highlight">強調ID</option>
+                      </select></label
+                    >
+                  </div>
+                  <label class="check"
+                    ><input id="polygonConnectors" type="checkbox" />対応する母音の頂点どうしを結ぶ</label
+                  >
+                  <div id="polygonCompareStatus" class="tiny">
+                    共通する表示母音を対応させ、3頂点以上なら閉じた多角形として重ねます。
+                  </div>
+                </div>
+                <div id="legendPositionWrap">
+                  <div class="label">凡例位置</div>
+                  <select id="legendPosition">
+                    <option value="bottom-left">左下</option>
+                    <option value="bottom-right">右下</option>
+                    <option value="top-left">左上</option>
+                    <option value="top-right">右上</option>
+                  </select>
+                </div>
+                <div>
+                  <div class="label row" style="gap: 6px; align-items: center">
+                    楕円
+                    <button
+                      id="ellipseInfoBtn"
+                      class="help-circle"
+                      type="button"
+                      aria-label="分布楕円と信頼楕円の説明"
+                    >
+                      ?
+                    </button>
+                  </div>
+                  <select id="ellipseMode">
+                    <option value="distribution">95%分布楕円</option>
+                    <option value="confidence">95%信頼楕円</option>
+                    <option value="both">両方</option>
+                    <option value="none">表示しない</option>
+                  </select>
+                  <div id="ellipseHelp" class="tiny"></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="card">
+              <h2>母音・スタイル</h2>
+              <div class="body stack">
+                <details class="advanced-settings">
+                  <summary>詳細設定を開く</summary>
+                  <div class="stack">
+                    <div>
+                      <div class="label">色分け</div>
+                      <select id="colorMode">
+                        <option value="vowel">母音ごと</option>
+                        <option value="language">言語ごと</option>
+                      </select>
+                    </div>
+                    <table class="settings-table">
+                      <thead>
+                        <tr>
+                          <th>言語</th>
+                          <th>形</th>
+                          <th>言語色</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td><span class="badge-ja">日本語</span></td>
+                          <td>
+                            <select id="shapeJa" class="shape-select" aria-label="日本語の点の形">
+                              <option value="circle">●</option>
+                              <option value="square">■</option>
+                              <option value="diamond">◆</option>
+                              <option value="triangle">▲</option>
+                            </select>
+                          </td>
+                          <td><input id="langColorJa" type="color" /></td>
+                        </tr>
+                        <tr>
+                          <td><span class="badge-en">英語</span></td>
+                          <td>
+                            <select id="shapeEn" class="shape-select" aria-label="英語の点の形">
+                              <option value="square">■</option>
+                              <option value="circle">●</option>
+                              <option value="diamond">◆</option>
+                              <option value="triangle">▲</option>
+                            </select>
+                          </td>
+                          <td><input id="langColorEn" type="color" /></td>
+                        </tr>
+                      </tbody>
+                    </table>
+                    <div class="row" style="justify-content: flex-end; margin-top: 6px">
+                      <button id="resetStyleBtn" class="small" type="button">色・形をデフォルトに戻す</button>
+                    </div>
+                    <div class="section-title">点・平均</div>
+                    <div class="visual-tuning-grid">
+                      <label
+                        ><span>個々の点の大きさ</span
+                        ><input id="pointSize" type="range" min="2" max="8" step="0.5" value="3.5" /><output
+                          id="pointSizeValue"
+                          >3.5</output
+                        ></label
+                      >
+                      <label
+                        ><span>個々の点の濃さ</span
+                        ><input id="pointAlpha" type="range" min="0.15" max="1" step="0.05" value="0.4" /><output
+                          id="pointAlphaValue"
+                          >40%</output
+                        ></label
+                      >
+                      <label
+                        ><span>平均の大きさ</span
+                        ><input id="meanSize" type="range" min="4" max="11" step="0.5" value="6.5" /><output
+                          id="meanSizeValue"
+                          >6.5</output
+                        ></label
+                      >
+                      <label
+                        ><span>音素ラベル</span
+                        ><select id="phonemeBadgeStyle">
+                          <option value="badge">丸バッジ</option>
+                          <option value="text">文字のみ</option></select
+                        ><output></output
+                      ></label>
+                    </div>
+                    <div class="section-title">楕円の線</div>
+                    <div class="ellipse-style-grid">
+                      <div class="ellipse-style-card">
+                        <div class="ellipse-style-head">
+                          <b>95%分布楕円</b><span id="distributionLinePreview" class="line-preview"></span>
+                        </div>
+                        <div class="ellipse-style-controls">
+                          <label
+                            ><span>色</span
+                            ><select id="distributionColorMode">
+                              <option value="linked">母音色に連動</option>
+                              <option value="custom">任意の色</option>
+                            </select></label
+                          >
+                          <input id="distributionColor" type="color" aria-label="95%分布楕円の色" />
+                          <label
+                            ><span>線</span
+                            ><select id="distributionLineStyle">
+                              <option value="solid">実線</option>
+                              <option value="dashed">破線</option>
+                              <option value="dotted">点線</option>
+                            </select></label
+                          >
+                        </div>
+                        <div class="ellipse-width-row">
+                          <span class="label">太さ</span
+                          ><input
+                            id="distributionLineWidth"
+                            type="range"
+                            min="1"
+                            max="5"
+                            step="0.5"
+                            value="2"
+                          /><output id="distributionLineWidthValue">2 px</output>
+                        </div>
+                        <div class="ellipse-width-row">
+                          <span class="label">塗り</span
+                          ><input
+                            id="distributionFillAlpha"
+                            type="range"
+                            min="0"
+                            max="0.30"
+                            step="0.02"
+                            value="0.12"
+                          /><output id="distributionFillAlphaValue">12%</output>
+                        </div>
+                      </div>
+                      <div class="ellipse-style-card">
+                        <div class="ellipse-style-head">
+                          <b>95%信頼楕円</b><span id="confidenceLinePreview" class="line-preview dashed"></span>
+                        </div>
+                        <div class="ellipse-style-controls">
+                          <label
+                            ><span>色</span
+                            ><select id="confidenceColorMode">
+                              <option value="linked">母音色に連動</option>
+                              <option value="custom">任意の色</option>
+                            </select></label
+                          >
+                          <input id="confidenceColor" type="color" aria-label="95%信頼楕円の色" />
+                          <label
+                            ><span>線</span
+                            ><select id="confidenceLineStyle">
+                              <option value="dashed">破線</option>
+                              <option value="solid">実線</option>
+                              <option value="dotted">点線</option>
+                            </select></label
+                          >
+                        </div>
+                        <div class="ellipse-width-row">
+                          <span class="label">太さ</span
+                          ><input
+                            id="confidenceLineWidth"
+                            type="range"
+                            min="1"
+                            max="5"
+                            step="0.5"
+                            value="2"
+                          /><output id="confidenceLineWidthValue">2 px</output>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="tiny">
+                      「母音色に連動」が標準です。任意の色を選んだ場合だけ色指定が使われます。
+                    </div>
+                    <div class="section-title">音素記号</div>
+                    <div class="display-pair">
+                      <div>
+                        <div class="label">フォント</div>
+                        <select id="phonemeFont">
+                          <option value="Yu Gothic, YuGothic, sans-serif">游ゴシック</option>
+                          <option value="Meiryo, sans-serif">メイリオ</option>
+                          <option value="sans-serif">標準ゴシック</option>
+                          <option value="Georgia, serif">Georgia</option>
+                          <option value="Times New Roman, serif">Times New Roman</option>
+                          <option value="Arial, sans-serif">Arial</option>
+                          <option value="serif">明朝系</option>
+                        </select>
+                      </div>
+                      <div>
+                        <div class="label">大きさ</div>
+                        <input id="phonemeFontSize" type="number" min="10" max="32" value="15" />
+                      </div>
+                    </div>
+                    <div class="tiny">グラフ内の母音記号、凡例、学生入力画面の母音記号に共通して反映します。</div>
+                    <div class="section-title">項目の色と形</div>
+                    <div id="vowelColorSettings"></div>
+                    <div class="divider"></div>
+                    <div class="section-title">グリッド・目盛</div>
+                    <div class="grid-tick-settings">
+                      <div class="grid-tick-row">
+                        <b>グリッド</b
+                        ><label><span>色</span><input id="gridColor" type="color" value="#e2e8f0" /></label
+                        ><label
+                          ><span>濃さ</span
+                          ><input id="gridAlpha" type="range" min="0" max="1" step="0.05" value="1" /><output
+                            id="gridAlphaValue"
+                            >100%</output
+                          ></label
+                        ><label
+                          ><span>太さ</span
+                          ><input id="gridLineWidth" type="range" min="0.5" max="3" step="0.25" value="1" /><output
+                            id="gridLineWidthValue"
+                            >1 px</output
+                          ></label
+                        >
+                      </div>
+                      <div class="grid-tick-row">
+                        <b>目盛文字</b
+                        ><label><span>色</span><input id="tickColor" type="color" value="#526071" /></label
+                        ><label
+                          ><span>濃さ</span
+                          ><input id="tickAlpha" type="range" min="0.2" max="1" step="0.05" value="1" /><output
+                            id="tickAlphaValue"
+                            >100%</output
+                          ></label
+                        ><span></span>
+                      </div>
+                      <div class="grid-step-row">
+                        <label
+                          ><span>F1 間隔</span
+                          ><input id="f1TickStep" type="number" min="50" max="500" step="50" value="200" /><span
+                            >Hz</span
+                          ></label
+                        ><label
+                          ><span>F2 間隔</span
+                          ><input id="f2TickStep" type="number" min="100" max="1000" step="100" value="500" /><span
+                            >Hz</span
+                          ></label
+                        >
+                      </div>
+                    </div>
+                    <div class="tiny">
+                      標準は以前と同程度の濃さです。投影時は濃く、配布図では薄くするなど調整できます。
+                    </div>
+                    <div class="section-title">平均の点</div>
+                    <div class="compact-grid-3">
+                      <label
+                        ><span class="label">塗り</span
+                        ><select id="meanMarkerFillMode">
+                          <option value="linked">母音色に連動</option>
+                          <option value="custom">任意の色</option>
+                        </select></label
+                      >
+                      <label
+                        ><span class="label">塗り色</span
+                        ><input id="meanMarkerFillColor" type="color" value="#334155"
+                      /></label>
+                      <label class="check" style="align-self: end"
+                        ><input id="meanMarkerOutline" type="checkbox" checked />輪郭線を表示</label
+                      >
+                    </div>
+                    <div class="compact-grid-3">
+                      <label
+                        ><span class="label">輪郭色</span
+                        ><input id="meanMarkerOutlineColor" type="color" value="#111827"
+                      /></label>
+                      <label
+                        ><span class="label">輪郭太さ</span
+                        ><input id="meanMarkerOutlineWidth" type="number" min="0.5" max="6" step="0.5" value="1.5"
+                      /></label>
+                      <span></span>
+                    </div>
+                    <div class="section-title">通常の結線</div>
+                    <div class="compact-grid-3">
+                      <label
+                        ><span class="label">平均線の色</span
+                        ><input id="meanLineColor" type="color" value="#334155"
+                      /></label>
+                      <label
+                        ><span class="label">平均線</span
+                        ><select id="meanLineStyle">
+                          <option value="solid">実線</option>
+                          <option value="dashed">破線</option>
+                          <option value="dotted">点線</option>
+                        </select></label
+                      >
+                      <label
+                        ><span class="label">太さ</span
+                        ><input id="meanLineWidth" type="number" min="0.5" max="6" step="0.5" value="2"
+                      /></label>
+                      <label
+                        ><span class="label">強調ID線の色</span
+                        ><input id="highlightLineColor" type="color" value="#2563eb"
+                      /></label>
+                      <label
+                        ><span class="label">強調ID線</span
+                        ><select id="highlightLineStyle">
+                          <option value="dashed">破線</option>
+                          <option value="solid">実線</option>
+                          <option value="dotted">点線</option>
+                        </select></label
+                      >
+                      <label
+                        ><span class="label">太さ</span
+                        ><input id="highlightLineWidth" type="number" min="0.5" max="6" step="0.5" value="2"
+                      /></label>
+                      <label
+                        ><span class="label">参照矢印の色</span
+                        ><input id="referenceArrowColor" type="color" value="#64748b"
+                      /></label>
+                      <label
+                        ><span class="label">参照矢印</span
+                        ><select id="referenceArrowStyle">
+                          <option value="dotted">点線</option>
+                          <option value="dashed">破線</option>
+                          <option value="solid">実線</option>
+                        </select></label
+                      >
+                      <label
+                        ><span class="label">太さ</span
+                        ><input id="referenceArrowWidth" type="number" min="0.5" max="6" step="0.5" value="1.5"
+                      /></label>
+                    </div>
+                    <div class="section-title">多角形比較 A</div>
+                    <div class="compact-grid-3">
+                      <label
+                        ><span class="label">色</span><input id="polygonAColor" type="color" value="#2563eb"
+                      /></label>
+                      <label
+                        ><span class="label">線</span
+                        ><select id="polygonALineStyle">
+                          <option value="solid">実線</option>
+                          <option value="dashed">破線</option>
+                          <option value="dotted">点線</option>
+                        </select></label
+                      >
+                      <label
+                        ><span class="label">太さ</span
+                        ><input id="polygonALineWidth" type="number" min="0.5" max="6" step="0.5" value="2.5"
+                      /></label>
+                    </div>
+                    <label
+                      ><span class="label">塗りの濃さ</span
+                      ><input
+                        id="polygonAFillAlpha"
+                        type="range"
+                        min="0"
+                        max="0.35"
+                        step="0.01"
+                        value="0.10"
+                      /><output id="polygonAFillAlphaValue">10%</output></label
+                    >
+                    <div class="section-title">多角形比較 B</div>
+                    <div class="compact-grid-3">
+                      <label
+                        ><span class="label">色</span><input id="polygonBColor" type="color" value="#dc2626"
+                      /></label>
+                      <label
+                        ><span class="label">線</span
+                        ><select id="polygonBLineStyle">
+                          <option value="dashed">破線</option>
+                          <option value="solid">実線</option>
+                          <option value="dotted">点線</option>
+                        </select></label
+                      >
+                      <label
+                        ><span class="label">太さ</span
+                        ><input id="polygonBLineWidth" type="number" min="0.5" max="6" step="0.5" value="2.5"
+                      /></label>
+                    </div>
+                    <label
+                      ><span class="label">塗りの濃さ</span
+                      ><input
+                        id="polygonBFillAlpha"
+                        type="range"
+                        min="0"
+                        max="0.35"
+                        step="0.01"
+                        value="0.10"
+                      /><output id="polygonBFillAlphaValue">10%</output></label
+                    >
+                    <div class="compact-grid-3">
+                      <label class="check"
+                        ><input id="polygonShowVertices" type="checkbox" checked />頂点を表示</label
+                      >
+                      <label class="check"
+                        ><input id="polygonShowLabels" type="checkbox" checked />母音ラベルを表示</label
+                      >
+                      <label
+                        ><span class="label">頂点サイズ</span
+                        ><input id="polygonVertexSize" type="number" min="2" max="10" step="0.5" value="5"
+                      /></label>
+                    </div>
+                    <div class="section-title">頂点対応線</div>
+                    <div class="compact-grid-3">
+                      <label
+                        ><span class="label">色</span
+                        ><input id="polygonConnectorColor" type="color" value="#94a3b8"
+                      /></label>
+                      <label
+                        ><span class="label">線</span
+                        ><select id="polygonConnectorStyle">
+                          <option value="dotted">点線</option>
+                          <option value="dashed">破線</option>
+                          <option value="solid">実線</option>
+                        </select></label
+                      >
+                      <label
+                        ><span class="label">太さ</span
+                        ><input id="polygonConnectorWidth" type="number" min="0.5" max="4" step="0.5" value="1"
+                      /></label>
+                    </div>
+                    <div class="tiny">
+                      比較A/Bは共通する表示母音を対応させます。3点以上なら閉じ、2点なら1本の線、1点以下なら線を描きません。
+                    </div>
+                    <div class="section-title">図内タイトル</div>
+                    <div>
+                      <div class="label">タイトル</div>
+                      <input id="plotTitle" type="text" placeholder="例：日本語5母音のF1–F2分布" />
+                    </div>
+                    <div class="chart-title-help">タイトルは図内で直接ドラッグして自由に移動できます。</div>
+                    <div class="display-pair">
+                      <div>
+                        <div class="label">タイトルのフォント</div>
+                        <select id="titleFont">
+                          <option value="Yu Gothic, YuGothic, sans-serif">游ゴシック</option>
+                          <option value="Meiryo, sans-serif">メイリオ</option>
+                          <option value="sans-serif">標準ゴシック</option>
+                          <option value="Georgia, serif">Georgia</option>
+                          <option value="Times New Roman, serif">Times New Roman</option>
+                          <option value="Arial, sans-serif">Arial</option>
+                          <option value="serif">明朝系</option>
+                        </select>
+                      </div>
+                      <div>
+                        <div class="label">大きさ</div>
+                        <input id="titleFontSize" type="number" min="10" max="48" value="18" />
+                      </div>
+                    </div>
+                    <div class="display-pair">
+                      <div>
+                        <div class="label">目盛のフォント</div>
+                        <select id="tickFont">
+                          <option value="Yu Gothic, YuGothic, sans-serif">游ゴシック</option>
+                          <option value="Meiryo, sans-serif">メイリオ</option>
+                          <option value="sans-serif">標準ゴシック</option>
+                          <option value="Georgia, serif">Georgia</option>
+                          <option value="Times New Roman, serif">Times New Roman</option>
+                          <option value="Arial, sans-serif">Arial</option>
+                          <option value="serif">明朝系</option>
+                        </select>
+                      </div>
+                      <div>
+                        <div class="label">大きさ</div>
+                        <input id="tickFontSize" type="number" min="8" max="32" value="12" />
+                      </div>
+                    </div>
+                    <div class="chart-title-help">
+                      タイトルと F1 / F2 の軸名・単位は、図内で直接ドラッグして自由に配置できます。
+                    </div>
+                    <div class="display-pair">
+                      <div>
+                        <div class="label">単位・軸名のフォント</div>
+                        <select id="unitFont">
+                          <option value="Yu Gothic, YuGothic, sans-serif">游ゴシック</option>
+                          <option value="Meiryo, sans-serif">メイリオ</option>
+                          <option value="sans-serif">標準ゴシック</option>
+                          <option value="Georgia, serif">Georgia</option>
+                          <option value="Times New Roman, serif">Times New Roman</option>
+                          <option value="Arial, sans-serif">Arial</option>
+                          <option value="serif">明朝系</option>
+                        </select>
+                      </div>
+                      <div>
+                        <div class="label">大きさ</div>
+                        <input id="unitFontSize" type="number" min="8" max="32" value="13" />
+                      </div>
+                    </div>
+                    <button id="resetTitlePositionBtn" class="small">タイトル位置を中央上部に戻す</button>
+                    <details>
+                      <summary class="label">軸の表示範囲</summary>
+                      <div class="stack" style="margin-top: 8px">
+                        <div class="row">
+                          <label class="label" style="width: 55px">F1</label
+                          ><input id="f1Min" type="number" style="width: 85px" /><span>～</span
+                          ><input id="f1Max" type="number" style="width: 85px" /><span>Hz</span>
+                        </div>
+                        <div class="row">
+                          <label class="label" style="width: 55px">F2</label
+                          ><input id="f2Min" type="number" style="width: 85px" /><span>～</span
+                          ><input id="f2Max" type="number" style="width: 85px" /><span>Hz</span>
+                        </div>
+                      </div>
+                    </details>
+                  </div>
+                </details>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </div>
+      <div id="studentView" class="hidden">
+        <div class="row student-head">
+          <h2 id="studentSessionName" data-i18n-skip></h2>
+          <span class="pill" id="studentState"></span><span class="spacer"></span>
+          <a href="./" id="hostBack" hidden>← ホスト画面に戻る</a>
+        </div>
+        <div id="studentWarning" role="status"></div>
+        <div class="student-layout">
+          <section class="card entry-form">
+            <h2>測定したF1・F2を入力してください</h2>
+            <p>Praatなどで測定した値を Hz で入力します。</p>
+            <div class="identity">
+              <label
+                ><span>ID（ニックネーム可）</span
+                ><input id="studentId" type="text" maxlength="24" autocomplete="off" placeholder="例：S014"
+              /></label>
+              <label
+                ><span>性別（任意）</span
+                ><select id="studentSex">
+                  <option value="noanswer">回答しない</option>
+                  <option value="male">男性</option>
+                  <option value="female">女性</option>
+                </select></label
+              >
+            </div>
+            <div class="tiny">
+              個人を特定できる情報は入力しないでください。性別と測定値はIDを除いて授業内で共有されます。
+            </div>
+            <div id="studentInputs"></div>
+            <button id="submitBtn" class="primary full">クラスに送信／更新</button>
+            <div id="studentStatus" role="status"></div>
+          </section>
+          <section class="card student-plot">
+            <h2>クラスの分布</h2>
+            <div class="body">
+              <div class="segments" id="groups" role="group" aria-label="表示対象">
+                <button data-group="all" aria-pressed="true">全体</button
+                ><button data-group="male" aria-pressed="false">男性</button
+                ><button data-group="female" aria-pressed="false">女性</button
+                ><button data-group="both" aria-pressed="false">男性＋女性比較</button>
+              </div>
+              <div id="studentLegend" class="legend"></div>
+              <div class="chart-shell"><canvas id="studentCanvas" aria-label="F1–F2 母音空間"></canvas></div>
+              <div id="studentNote" class="muted"></div>
+              <div id="groupStats"></div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <dialog id="editor" class="wide" aria-labelledby="editorTitle">
+        <div class="modalTop row">
+          <h2 id="editorTitle"></h2>
+          <span class="spacer"></span><button data-close aria-label="閉じる">×</button>
+        </div>
+        <div class="modalContent">
+          <label id="nameStep"
+            ><b><span class="step">1</span>授業名</b
+            ><input
+              id="sessionName"
+              type="text"
+              maxlength="80"
+              placeholder="例：English Phonetics 12/18"
+              autocomplete="off"
+          /></label>
+          <h3><span id="second" class="step">2</span>母音・測定項目を選ぶ</h3>
+          <p>音素を押すと下に1行追加されます。同じ音素も繰り返し選べます。</p>
+          <div id="presets"></div>
+          <div class="row editorActions">
+            <button class="soft" id="freeItem">＋ 音素を直接入力</button>
+            <button id="setsToggle" class="link">保存済みセット</button>
+          </div>
+          <section id="customSets" hidden>
+            <div class="set-manager">
+              <div class="compact-grid-2">
+                <input id="customSetName" type="text" placeholder="例：stack–stuck–stock" /><button
+                  id="saveCustomSetBtn"
+                  class="small"
+                  type="button"
+                >
+                  現在のセットを保存
+                </button>
+              </div>
+              <div class="saved-set-row">
+                <select id="savedSetSelect">
+                  <option value="">保存済みセット</option></select
+                ><button id="loadCustomSetBtn" class="small" type="button">読み込む</button
+                ><button id="deleteCustomSetBtn" class="small danger" type="button">削除</button>
+              </div>
+              <div class="tiny">読み込んだ項目は現在のリストの末尾に追加されます。</div>
+            </div>
+            <div id="setStatus" role="status"></div>
+          </section>
+          <div class="row listHeading">
+            <h3>測定項目</h3>
+            <b id="itemCount"></b><span class="spacer"></span
+            ><span class="muted">語・項目とモデル値は任意です。</span>
+          </div>
+          <div id="itemRows"></div>
+          <div id="emptyEditor">上の音素を選ぶか、音素を直接入力してください。</div>
+        </div>
+        <div class="modalBottom">
+          <div id="editError" role="alert"></div>
+          <button id="saveItems" class="primary">授業を開始</button>
+        </div>
+      </dialog>
+      <dialog id="invite" aria-labelledby="inviteTitle">
+        <div class="modalTop row">
+          <h2 id="inviteTitle">学生を招待</h2>
+          <span class="spacer"></span><button data-close aria-label="閉じる">×</button>
+        </div>
+        <div class="modalContent centered">
+          <b id="inviteName" data-i18n-skip></b>
+          <div id="qrcode"></div>
+          <div>授業コード</div>
+          <strong class="code" id="sessionCode"></strong>
+          <label><span>参加者URL</span><input id="studentUrl" class="url" type="text" readonly /></label>
+          <button id="copyUrlBtn" class="primary full">参加者URLをコピー</button>
+          <div id="inviteFeedback" role="status"></div>
+        </div>
+      </dialog>
+      <dialog id="settingsDialog" aria-labelledby="settingsTitle">
+        <div class="modalTop row">
+          <h2 id="settingsTitle">授業設定</h2>
+          <span class="spacer"></span><button data-close aria-label="閉じる">×</button>
+        </div>
+        <div class="modalContent stack">
+          <label>授業名<input type="text" id="rename" maxlength="80" /></label>
+          <label class="check"><input type="checkbox" id="shareModels" />学生のグラフにもモデル値を表示する</label>
+          <button id="saveClass" class="primary">変更を保存</button>
+          <div id="classError" role="alert"></div>
+        </div>
+      </dialog>
+      <dialog id="manage" aria-labelledby="manageTitle">
+        <div class="modalTop row">
+          <h2 id="manageTitle">セッション管理</h2>
+          <span class="spacer"></span><button data-close aria-label="閉じる">×</button>
+        </div>
+        <div class="modalContent stack">
+          <div><span>授業コード</span>　<b id="managedCode" data-i18n-skip></b></div>
+          <div class="notice warning">教師専用です。画面共有を停止し、学生には渡さないでください。</div>
+          <label>ホストURL<input class="url" id="hostUrl" type="password" readonly autocomplete="off" /></label>
+          <div class="row">
+            <button data-reveal="hostUrl">表示する</button><button id="copyHost">ホストURLをコピー</button>
+          </div>
+          <label
+            >再開用キー<input class="url" id="recoveryKey" type="password" readonly autocomplete="off"
+          /></label>
+          <div class="row">
+            <button data-reveal="recoveryKey">表示する</button><button id="copyKey">再開用キーをコピー</button>
+          </div>
+          <button id="rotate">ホストURLを再発行</button>
+          <div id="manageFeedback" role="status"></div>
+          <div class="divider"></div>
+          <p id="endNote">終了すると学生の送信が止まります。結果の閲覧と書き出しは続けられます。</p>
+          <button id="endClass" class="danger">授業を終了</button>
+        </div>
+      </dialog>
+      <dialog id="recover" aria-labelledby="recoverTitle">
+        <div class="modalTop row">
+          <h2 id="recoverTitle">再開用キーで復旧</h2>
+          <span class="spacer"></span><button data-close aria-label="閉じる">×</button>
+        </div>
+        <div class="modalContent stack">
+          <p>履歴とホストURLを両方失った場合に使用します。</p>
+          <label>授業コード<input type="text" id="code" maxlength="12" autocomplete="off" /></label>
+          <label>再開用キー<input type="password" id="key" autocomplete="off" /></label>
+          <button id="recoverClass" class="primary">授業を開く</button>
+          <div id="recoverError" role="alert"></div>
+        </div>
+      </dialog>
+      <div
+        id="inputStatusDialog"
+        class="input-status-dialog modal-overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="inputStatusTitle"
+      >
+        <div class="modal-card">
+          <div class="dialog-head">
+            <h2 id="inputStatusTitle" class="sr-only">入力状況</h2>
+            <h2>入力状況</h2>
+            <span id="statusDialogSummary" class="muted"></span><span class="spacer"></span
+            ><button id="closeStatusDialogBtn" class="small">閉じる</button>
+          </div>
+          <div class="dialog-body">
+            <table class="status-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>性別</th>
+                  <th>入力状況</th>
+                  <th>未入力</th>
+                  <th>データ点</th>
+                  <th>最終更新</th>
+                  <th>値</th>
+                </tr>
+              </thead>
+              <tbody id="inputStatusBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div
+        id="ellipseInfoPopup"
+        class="help-popup help-popup-top hidden"
+        role="dialog"
+        aria-modal="false"
+        aria-label="楕円の説明"
+      >
+        <div class="help-popup-head">
+          <b>楕円について</b><button id="ellipseInfoCloseBtn" class="small" type="button">閉じる</button>
+        </div>
+        <p>
+          <b>95%分布楕円</b
+          ><br />個々のデータが、平均のまわりにどのくらい広く散らばっているかを示します。楕円が大きいほど、個人差や測定値のばらつきが大きいことを表します。
+        </p>
+        <p>
+          <b>95%信頼楕円</b
+          ><br />データから求めた平均値について、母集団の本当の平均がどのあたりにあると推定されるかを示します。楕円が小さいほど、平均値の位置をより精確に推定できていることを表します。
+        </p>
+        <p>
+          <b>両方を表示すると</b
+          ><br />外側の分布楕円で「個々のデータがどれくらい散らばっているか」、内側の信頼楕円で「そのデータから平均の位置をどれくらい精確に推定できるか」を同時に確認できます。
+        </p>
+        <p class="tiny">※ 信頼楕円は「データの95%が入る範囲」ではありません。</p>
+        <div class="divider"></div>
+        <p class="tiny">
+          <b>計算方法（概要）</b><br />95%分布楕円：標本平均と標本共分散行列 S を用い、(x−μ)ᵀS⁻¹(x−μ) = χ²₂(.95) =
+          5.991 を境界とします。<br />95%信頼楕円：母平均の95%信頼領域として、Hotelling の T²
+          に基づく係数を用います。いずれも n &lt; 5 では表示しません。
+        </p>
+      </div>
+      <div
+        id="ellipseEquationDialog"
+        class="input-status-dialog modal-overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ellipseEquationTitle"
+      >
+        <div class="modal-card">
+          <div class="dialog-head">
+            <h2 id="ellipseEquationTitle">表示中の楕円の式</h2>
+            <span class="spacer"></span><button id="closeEllipseEquationBtn" class="small">閉じる</button>
+          </div>
+          <div class="dialog-body">
+            <div class="tiny">
+              x = F2 (Hz)、y = F1 (Hz)。現在の表示対象・楕円モードから算出します。楕円式は A x² + B xy + C y² + D x
+              + E y + F = 0 の形で表示します。
+            </div>
+            <div id="ellipseEquationList" class="equation-list" style="margin-top: 10px"></div>
+            <div class="modal-actions">
+              <button id="copyEllipseEquationsBtn" class="primary">すべてコピー</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="pointTooltip" class="point-tooltip hidden" role="status" aria-live="polite"></div>
+    </main>
+
+    <footer>esaKITs — Enhanced Smart AI Kits<span class="mobileVersion"> · B-1 v1.3.0</span></footer>
+    <script src="firebase-config.js?v=1.3.0"></script>
+    <script src="firebase-backend.js?v=1.3.0"></script>
+    <script src="analysis.js?v=1.3.0"></script>
+    <script src="items.js?v=1.3.0"></script>
+    <script src="i18n.js?v=1.3.0"></script>
+    <script src="classroom.js?v=1.3.0"></script>
+  </body>
+</html>
