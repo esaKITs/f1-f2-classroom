@@ -18,27 +18,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check and assemble the static site
+        shell: bash
         run: |
           set -euo pipefail
           mkdir _site
-          shopt -s nullglob
-          cp .nojekyll index.html *.js *.css *.md firebase-database.rules.json reference-template.csv _site/
-          for file in _site/*.js; do node --check "$file"; done
-          grep -q 'esaKITs — Enhanced Smart AI Kits' _site/index.html
-          grep -q 'esakits-f1-f2-classroom' _site/firebase-config.js
-          grep -q 'f1f2LangToggle' _site/i18n.js
+          cp .nojekyll index.html analysis.css classroom.css analysis.js items.js classroom.js \
+            firebase-backend.js firebase-config.js firebase-config.example.js i18n.js \
+            *.md firebase-database.rules.json reference-template.csv _site/
+          for file in _site/*.js tests/*.cjs; do node --check "$file"; done
+          node tests/static.cjs _site
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: published
       - name: Publish site source to gh-pages branch
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cd _site
-          git init
-          git checkout -b gh-pages
+          rsync -a --delete --exclude='.git' _site/ published/
+          cd published
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -m "Publish $(sed -n 's/.*<title>\(.*\)<\/title>.*/\1/p' index.html) from ${GITHUB_SHA}"
-          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push --force origin gh-pages
+          if git diff --cached --quiet; then exit 0; fi
+          title=$(sed -n 's/.*<title>\(.*\)<\/title>.*/\1/p' index.html)
+          git commit -m "Publish $title from ${GITHUB_SHA}"
+          git push origin HEAD:gh-pages
