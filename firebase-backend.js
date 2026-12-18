@@ -1,202 +1,312 @@
 /*
- * esaKITs — F1–F2 Classroom backend
+ * esaKITs — F1–F2 Classroom
  * Copyright 2026 Tetsuya Esaki / esaKITs — Enhanced Smart AI Kits
- * Licensed under the Apache License, Version 2.0.
+ * Apache License 2.0. Modified for v1.3.0 host grants and item records.
  */
-(function(global){
+(function (global) {
   'use strict';
-
-  const CHARS='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const VERSION='1.2.0';
-  let readyPromise=null;
-
-  function cfg(){ return global.B1_FIREBASE_CONFIG || null; }
-  function configured(){
-    const c=cfg();
-    return !!(c && c.apiKey && c.authDomain && c.databaseURL && c.projectId && c.appId);
+  const VERSION = '1.3.0',
+    alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const now = () => new Date().toISOString();
+  function random(n) {
+    return Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => alphabet[b % 32]).join('');
   }
-  if(!configured() || !global.firebase){ return; }
-
-  function now(){ return new Date().toISOString(); }
-  function randomCode(n){
-    const bytes=new Uint8Array(n);
-    if(global.crypto && global.crypto.getRandomValues) global.crypto.getRandomValues(bytes);
-    else for(let i=0;i<n;i++) bytes[i]=Math.floor(Math.random()*256);
-    let out=''; for(let i=0;i<n;i++) out+=CHARS[bytes[i]%CHARS.length];
-    return out;
+  function fail(code) {
+    throw new Error(code);
   }
-  function cleanSessionId(v){ return String(v||'').trim().toUpperCase().replace(/[^A-Z2-9]/g,'').slice(0,12); }
-  function sanitizeId(v){ return String(v||'').trim().replace(/[^A-Za-z0-9_\-ぁ-んァ-ヶ一-龠]/g,'').slice(0,24); }
-  function sanitizeName(v){ return String(v||'').trim().replace(/[\r\n\t]+/g,' ').replace(/\s{2,}/g,' ').slice(0,80); }
-  function studentUrl(sid){ return global.location.href.split('?')[0]+'?role=student&session='+encodeURIComponent(sid); }
-  function errMessage(err,fallback){
-    const code=String(err&&err.code||'');
-    if(code.includes('PERMISSION_DENIED')||code.includes('permission-denied')) return fallback||'アクセス権を確認できませんでした。';
-    return (err&&err.message)||fallback||String(err||'通信エラー');
+  function code(s) {
+    if (!/^[A-Z0-9]{4,12}$/.test(s || '')) fail('code');
+    return s;
   }
-
-  async function ensureReady(){
-    if(readyPromise) return readyPromise;
-    readyPromise=(async()=>{
-      if(!global.firebase.apps.length) global.firebase.initializeApp(cfg());
-      const auth=global.firebase.auth();
-      try{ await auth.setPersistence(global.firebase.auth.Auth.Persistence.LOCAL); }catch(_){ }
-      if(!auth.currentUser) await auth.signInAnonymously();
-      return {auth,db:global.firebase.database()};
-    })();
-    try{return await readyPromise;}catch(e){readyPromise=null;throw e;}
+  const denied = (e) => /permission.denied/i.test(e.code || e.message);
+  async function derive(key) {
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('F1F2-host:' + key));
+    return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
   }
-
-  async function readSessionPublic(sid){
-    const {db}=await ensureReady();
-    const [metaSnap,settingsSnap,pointsSnap]=await Promise.all([
-      db.ref('sessions/'+sid+'/meta').once('value'),
-      db.ref('sessions/'+sid+'/settings').once('value'),
-      db.ref('sessions/'+sid+'/publicPoints').once('value')
-    ]);
-    const meta=metaSnap.val();
-    if(!meta) throw new Error('授業コードが見つかりません。');
-    if(meta.active===false) throw new Error('このセッションは終了しています。');
-    return {meta,settings:settingsSnap.val()||{},publicPoints:pointsSnap.val()||{}};
+  async function credentials(key = random(32)) {
+    return { token: await derive(key), key };
   }
-
-  async function isOwner(sid){
-    const {auth,db}=await ensureReady();
-    try{
-      const s=await db.ref('sessions/'+sid+'/private/ownerUid').once('value');
-      return s.val()===auth.currentUser.uid;
-    }catch(_){ return false; }
+  // Host auth lives only in this page. Participant auth is independent and persists
+  // across reloads, so a second submission updates the same participant's records.
+  const clients = new Map();
+  async function client(host = false) {
+    if (!global.firebase?.database && document.readyState !== 'complete') {
+      await new Promise((resolve) => window.addEventListener('load', resolve, { once: true }));
+    }
+    if (!global.firebase?.database || !global.B1_FIREBASE_CONFIG?.databaseURL) fail('offline');
+    if (!clients.has(host)) {
+      const pending = (async () => {
+        const app = host
+          ? firebase.initializeApp(global.B1_FIREBASE_CONFIG, 'host-' + random(12))
+          : firebase.apps.find((a) => a.name === '[DEFAULT]') || firebase.initializeApp(global.B1_FIREBASE_CONFIG);
+        const auth = app.auth(),
+          db = app.database();
+        await auth.setPersistence(
+          host ? firebase.auth.Auth.Persistence.NONE : firebase.auth.Auth.Persistence.LOCAL
+        );
+        await new Promise((resolve, reject) => {
+          const off = auth.onAuthStateChanged(() => {
+            off();
+            resolve();
+          }, reject);
+        });
+        const user = auth.currentUser || (await auth.signInAnonymously()).user;
+        return { db, uid: user.uid };
+      })();
+      clients.set(host, pending);
+      pending.catch(() => clients.delete(host));
+    }
+    return clients.get(host);
   }
-
-  async function requireOwner(sid){
-    if(!(await isOwner(sid))) throw new Error('教師用の認証情報を確認できません。セッションコードと再開用キーから再開してください。');
-    return ensureReady();
+  const ref = (c, sid) => c.db.ref('sessions/' + code(sid));
+  const value = async (r) => (await r.get()).val();
+  async function publicData(sid, host = false) {
+    const c = await client(host),
+      s = ref(c, sid);
+    const [meta, settings, points] = await Promise.all(
+      ['meta', 'settings', 'publicPoints'].map((p) => value(s.child(p)))
+    );
+    if (!meta) fail('missing');
+    return { meta, settings: settings || {}, points: points || {}, uid: c.uid };
   }
-
-  const api={
-    async createSession(sessionName,settings){
-      const {auth,db}=await ensureReady();
-      const uid=auth.currentUser.uid;
-      const safeName=sanitizeName(sessionName)||'F1–F2 Classroom';
-      for(let attempt=0;attempt<16;attempt++){
-        const sid=randomCode(6), recoveryKey=randomCode(12), t=now();
-        const value={
-          meta:{sessionId:sid,sessionName:safeName,active:true,createdAt:t,updatedAt:t,version:VERSION},
-          settings:settings||{},
-          private:{ownerUid:uid,recoveryKey,createdAt:t},
-          publicPoints:{},privateRoster:{},claims:{}
-        };
-        try{
-          await db.ref('sessions/'+sid).set(value);
-          return {sessionId:sid,sessionName:safeName,teacherToken:uid,recoveryKey,settings:settings||{},studentUrl:studentUrl(sid)};
-        }catch(e){
-          if(attempt===15) throw new Error(errMessage(e,'セッションコードを発行できませんでした。もう一度お試しください。'));
+  // Existing RTDB rules check claims/$uid/key against private/recoveryKey.
+  // Obtain the owner grant for one operation only, consume the claim atomically,
+  // then park ownership on an unassigned ID. No long-lived owner login to leak
+  // to a student tab. Each device uses the same secret and a separate auth UID.
+  let queue = Promise.resolve();
+  function serial(task) {
+    const run = queue.then(task);
+    queue = run.catch(() => {});
+    return run;
+  }
+  async function release(s) {
+    try {
+      await s.child('private/ownerUid').set('locked-' + random(32));
+    } catch (e) {
+      if (!denied(e)) throw e;
+    } // already released by a different device
+  }
+  function grant(sid, token, operation) {
+    return serial(async () => {
+      if (!token || typeof token !== 'string') fail('host');
+      const c = await client(true),
+        s = ref(c, sid),
+        claim = 'claims/' + c.uid;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await s.child(claim).set({ key: token });
+        } catch (e) {
+          if (denied(e)) fail('host');
+          throw e;
+        }
+        let acquired = false;
+        try {
+          await s.update({ 'private/ownerUid': c.uid, [claim]: null });
+          acquired = true;
+          const priv = await value(s.child('private'));
+          if (!priv || priv.ownerUid !== c.uid || priv.recoveryKey !== token) fail('host');
+          return await operation(s, priv);
+        } catch (e) {
+          if (!denied(e)) throw e;
+          if (attempt === 2) fail('busy');
+          await new Promise((resolve) => setTimeout(resolve, 80 + Math.random() * 150));
+        } finally {
+          if (acquired) await release(s);
+          else
+            await s
+              .child(claim)
+              .remove()
+              .catch(() => {});
         }
       }
-      throw new Error('セッションコードを発行できませんでした。');
-    },
-
-    async resumeSession(sessionId,recoveryKey){
-      const sid=cleanSessionId(sessionId), key=String(recoveryKey||'').trim().toUpperCase();
-      if(!sid||!key) throw new Error('セッションコードと再開用キーを入力してください。');
-      const {auth,db}=await ensureReady();
-      const uid=auth.currentUser.uid, claimRef=db.ref('sessions/'+sid+'/claims/'+uid);
-      try{
-        await claimRef.set({key,at:now()});
-      }catch(e){
-        throw new Error(errMessage(e,'再開用キーが正しくありません。'));
-      }
-      try{
-        const t=now();
-        await db.ref('sessions/'+sid).update({'private/ownerUid':uid,'meta/active':true,'meta/resumedAt':t,'meta/updatedAt':t});
-        await claimRef.remove();
-        const [metaSnap,settingsSnap,privateSnap]=await Promise.all([
-          db.ref('sessions/'+sid+'/meta').once('value'),
-          db.ref('sessions/'+sid+'/settings').once('value'),
-          db.ref('sessions/'+sid+'/private').once('value')
-        ]);
-        const meta=metaSnap.val(); if(!meta) throw new Error('授業コードが見つかりません。');
-        const priv=privateSnap.val()||{};
-        return {sessionId:sid,sessionName:meta.sessionName||'',teacherToken:uid,recoveryKey:priv.recoveryKey||key,settings:settingsSnap.val()||{},studentUrl:studentUrl(sid)};
-      }catch(e){
-        try{await claimRef.remove();}catch(_){ }
-        throw new Error(errMessage(e,'セッションを再開できませんでした。'));
-      }
-    },
-
-    async updateSessionSettings(sessionId,teacherToken,settings){
-      const sid=cleanSessionId(sessionId); const {db}=await requireOwner(sid); const t=now();
-      await db.ref('sessions/'+sid).update({settings:settings||{},'meta/updatedAt':t});
-      return {ok:true,settings:settings||{},updatedAt:t};
-    },
-
-    async closeSession(sessionId,teacherToken){
-      const sid=cleanSessionId(sessionId); const {db}=await requireOwner(sid); const t=now();
-      await db.ref('sessions/'+sid+'/meta').update({active:false,closedAt:t,updatedAt:t});
-      return {ok:true,closedAt:t};
-    },
-
-    async getSessionSnapshot(sessionId,teacherToken,participantId){
-      const sid=cleanSessionId(sessionId); if(!sid) throw new Error('授業コードを入力してください。');
-      const {auth,db}=await ensureReady();
-      const pub=await readSessionPublic(sid);
-      const teacherAuthorized=!!teacherToken && await isOwner(sid);
-      let roster={};
-      if(teacherAuthorized){
-        try{ roster=(await db.ref('sessions/'+sid+'/privateRoster').once('value')).val()||{}; }catch(_){ roster={}; }
-      }
-      const ownUid=auth.currentUser.uid, ownId=sanitizeId(participantId);
-      const data=[]; let participantCount=0;
-      Object.entries(pub.publicPoints||{}).forEach(([uid,p])=>{
-        if(!p||!p.records)return; participantCount++;
-        const pid=teacherAuthorized ? sanitizeId(roster[uid]&&roster[uid].participantId) : (uid===ownUid?ownId:'');
-        Object.values(p.records||{}).forEach(r=>{
-          if(!r)return;
-          data.push({timestamp:r.timestamp||p.updatedAt||'',participantId:pid,sex:p.sex||'noanswer',language:String(r.language||''),vowelKey:String(r.vowelKey||''),vowel:String(r.vowel||r.vowelKey||''),f1:Number(r.f1),f2:Number(r.f2)});
-        });
-      });
-      return {sessionName:pub.meta.sessionName||'',settings:pub.settings||{},data,participantCount,dataPointCount:data.length,studentUrl:studentUrl(sid),teacherAuthorized,serverTime:now()};
-    },
-
-    async submitStudentData(sessionId,participantId,sex,records){
-      const sid=cleanSessionId(sessionId), pid=sanitizeId(participantId);
-      if(!sid) throw new Error('授業コードを入力してください。');
-      if(!pid) throw new Error('IDを入力してください。');
-      if(!Array.isArray(records)||!records.length) throw new Error('F1/F2データがありません。');
-      const pub=await readSessionPublic(sid);
-      if(pub.meta.active===false) throw new Error('このセッションは終了しています。');
-      const {auth,db}=await ensureReady(); const uid=auth.currentUser.uid, t=now();
-      const clean=[];
-      records.forEach(r=>{
-        const f1=Number(r.f1),f2=Number(r.f2),key=String(r.vowelKey||'').trim();
-        if(!key||!Number.isFinite(f1)||!Number.isFinite(f2))return;
-        if(f1<100||f1>2500||f2<200||f2>6000)throw new Error((r.vowel||key)+' の値を確認してください。');
-        clean.push({vowelKey:key,language:String(r.language||''),vowel:String(r.vowel||key),f1,f2,timestamp:t});
-      });
-      if(!clean.length) throw new Error('有効なデータがありません。');
-      const updates={};
-      clean.forEach(r=>{ updates['sessions/'+sid+'/publicPoints/'+uid+'/records/'+r.vowelKey]=r; });
-      updates['sessions/'+sid+'/publicPoints/'+uid+'/sex']=String(sex||'noanswer');
-      updates['sessions/'+sid+'/publicPoints/'+uid+'/updatedAt']=t;
-      updates['sessions/'+sid+'/privateRoster/'+uid]={participantId:pid,sex:String(sex||'noanswer'),updatedAt:t};
-      try{ await db.ref().update(updates); }
-      catch(e){ throw new Error(errMessage(e,'データを送信できませんでした。セッションが終了していないか確認してください。')); }
-      return {ok:true,saved:clean.length,serverTime:t};
-    }
-  };
-
-  function chain(success,failure){
-    const c={
-      _success:success||null,_failure:failure||null,
-      withSuccessHandler(fn){this._success=fn;return this;},
-      withFailureHandler(fn){this._failure=fn;return this;}
-    };
-    Object.keys(api).forEach(name=>{c[name]=function(){const args=[...arguments];api[name](...args).then(v=>{if(this._success)this._success(v);}).catch(e=>{if(this._failure)this._failure(e);else console.error(e);});return undefined;};});
-    return c;
+    });
   }
-  const run=chain();
-  run.withSuccessHandler=function(fn){return chain(fn,null);};
-  run.withFailureHandler=function(fn){return chain(null,fn);};
-
-  global.B1Backend={run,api,ensureReady,isConfigured:true,kind:'firebase-rtdb',version:VERSION};
+  async function create(name, settings) {
+    const c = await client(true);
+    const { key, token } = await credentials();
+    for (let i = 0; i < 4; i++) {
+      const sid = random(8),
+        t = now(),
+        s = ref(c, sid);
+      const meta = {
+        sessionId: sid,
+        sessionName: name,
+        active: true,
+        createdAt: t,
+        updatedAt: t,
+        version: VERSION,
+        grantId: random(16),
+      };
+      try {
+        await s.set({
+          meta,
+          settings,
+          private: { ownerUid: c.uid, recoveryKey: token, backupKey: key, createdAt: t },
+        });
+      } catch (e) {
+        if (denied(e)) continue;
+        throw e;
+      }
+      await release(s);
+      return { meta, token, key };
+    }
+    fail('busy');
+  }
+  async function open(sid, token) {
+    if (!/^[0-9a-f]{64}$/.test(token || '')) fail('host');
+    return grant(sid, token, async (s, priv) => {
+      const [data, roster] = await Promise.all([publicData(sid, true), value(s.child('privateRoster'))]);
+      return { ...data, roster: roster || {}, token, key: priv.backupKey };
+    });
+  }
+  async function recover(sid, input) {
+    const data = await publicData(sid, true);
+    let key = String(input || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[\s-]/g, '');
+    if (!data.meta.grantId) {
+      // Only the original v1.2 owner can read its stored key without supplying it.
+      if (!key) {
+        try {
+          key = (await value(ref(await client(), sid).child('private/recoveryKey'))) || '';
+        } catch (e) {
+          if (denied(e)) fail('host');
+          throw e;
+        }
+      }
+      if (!/^[A-Z2-9]{12}$/.test(key)) fail('host');
+      const token = await derive(key);
+      await grant(sid, key, (s) =>
+        s.update({
+          'private/recoveryKey': token,
+          'private/backupKey': key,
+          'meta/grantId': random(16),
+          'meta/version': VERSION,
+          claims: null,
+        })
+      );
+      return open(sid, token);
+    }
+    if (!key) fail('host');
+    return open(sid, await derive(key));
+  }
+  async function rotate(sid, token) {
+    const next = await credentials(),
+      grantId = random(16);
+    await grant(sid, token, (s) =>
+      s.update({
+        'private/recoveryKey': next.token,
+        'private/backupKey': next.key,
+        'meta/grantId': grantId,
+        'meta/updatedAt': now(),
+        claims: null,
+      })
+    );
+    return { ...next, grantId };
+  }
+  function update(sid, token, { settings, name, active }) {
+    return grant(sid, token, async (s) => {
+      const meta = await value(s.child('meta')),
+        t = now();
+      if (meta.active === false && active !== true) fail('closed');
+      const patch = { 'meta/updatedAt': t };
+      if (settings) patch.settings = settings;
+      if (name) patch['meta/sessionName'] = name;
+      if (typeof active === 'boolean') {
+        patch['meta/active'] = active;
+        patch[active ? 'meta/resumedAt' : 'meta/closedAt'] = t;
+      }
+      await s.update(patch);
+    });
+  }
+  async function check(sid, token) {
+    if (!/^[0-9a-f]{64}$/.test(token || '')) return false;
+    const c = await client(true),
+      claim = ref(c, sid).child('claims/' + c.uid);
+    try {
+      await claim.set({ key: token });
+      await claim.remove();
+      return true;
+    } catch (e) {
+      if (denied(e)) return false;
+      throw e;
+    }
+  }
+  async function watch(sid, host, onData, onConnection) {
+    const c = await client(host),
+      s = ref(c, sid),
+      unsub = [];
+    function listen(r, fn) {
+      const cb = r.on(
+        'value',
+        (snap) => fn(snap.val()),
+        () => onConnection(false)
+      );
+      unsub.push(() => r.off('value', cb));
+    }
+    listen(c.db.ref('.info/connected'), onConnection);
+    for (const field of ['meta', 'settings', 'publicPoints']) {
+      listen(s.child(field), (v) => onData(field === 'publicPoints' ? 'points' : field, v || {}));
+    }
+    return () => unsub.forEach((fn) => fn());
+  }
+  async function submit(sid, id, sex, records) {
+    const pid = id.trim();
+    if (!pid || pid.length > 24) fail('id');
+    if (!['male', 'female', 'noanswer'].includes(sex) || !records.length) fail('values');
+    const c = await client(),
+      s = ref(c, sid);
+    const [meta, settings] = await Promise.all(['meta', 'settings'].map((k) => value(s.child(k))));
+    if (!meta?.active) fail('closed');
+    const keys = settings?.measurementItems?.map((i) => i.itemId) || settings?.selectedVowels || [];
+    const t = now(),
+      prefix = 'publicPoints/' + c.uid + '/',
+      patch = {
+        [prefix + 'sex']: sex,
+        [prefix + 'updatedAt']: t,
+        ['privateRoster/' + c.uid]: { participantId: pid, sex, updatedAt: t },
+      };
+    for (const r of records) {
+      const { itemId, language, phoneme, exampleWord, f1, f2 } = r;
+      if (!keys.includes(itemId) || !itemId || /[.#$[\]/\u0000-\u001f]/.test(itemId)) fail('changed');
+      if (!(f1 >= 100 && f1 <= 2500 && f2 >= 200 && f2 <= 6000)) fail('values');
+      patch[prefix + 'records/' + itemId] = {
+        itemId,
+        vowelKey: itemId,
+        language,
+        vowel: phoneme,
+        exampleWord,
+        f1,
+        f2,
+        timestamp: t,
+      };
+    }
+    try {
+      await s.update(patch);
+    } catch (e) {
+      if (denied(e)) fail('closed');
+      throw e;
+    }
+  }
+  global.ClassroomDB = {
+    create,
+    open,
+    recover,
+    rotate,
+    update,
+    check,
+    watch,
+    submit,
+    publicData,
+    roster: (sid, token) => grant(sid, token, async (s) => (await value(s.child('privateRoster'))) || {}),
+    summary: async (sid, wasActive) => {
+      const s = ref(await client(), sid),
+        meta = await value(s.child('meta'));
+      if (!meta) return null;
+      if (!wasActive && !meta.active) return { meta };
+      const points = await value(s.child('publicPoints'));
+      return { meta, count: Object.values(points || {}).filter((p) => p?.records).length };
+    },
+  };
 })(window);
