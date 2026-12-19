@@ -1,4 +1,4 @@
-/* esaKITs — F1–F2 Classroom, v1.3.0. Apache License 2.0. */
+/* esaKITs — F1–F2 Classroom, v1.3.1. Apache License 2.0. */
 const errors = {
   code: '授業コードを確認してください。',
   missing: '授業が見つかりません。授業コードを確認してください。',
@@ -143,6 +143,7 @@ function historyList(refresh = false) {
   }
 }
 function home() {
+  clearSpeakerSelection();
   role = 'home';
   currentSession = '';
   hostGrant = null;
@@ -191,6 +192,8 @@ function assemble() {
         vowel: v?.phoneme || r.vowel || key,
         exampleWord: v?.example ?? r.exampleWord ?? settings.customVowels?.[key]?.example ?? '',
         participantId: pid,
+        // Distinguish submissions with the same classroom ID, only in the host view.
+        speakerKey: role === 'teacher' ? uid : undefined,
         own: uid === raw.uid,
         language: v?.language || r.language || '',
         sex: p.sex || 'noanswer',
@@ -264,7 +267,6 @@ function queueRoster() {
       raw.roster = roster;
       assemble();
       renderAll();
-      if (!$('inputStatusDialog').classList.contains('hidden')) buildInputStatusTable();
     } catch (e) {
       if (e.message === 'host' && !rotating) invalidate();
       else if (currentSession) queueRoster();
@@ -275,6 +277,7 @@ async function enter(data, teacher) {
   stopWatch?.();
   clearTimeout(rosterTimer);
   const sid = data.meta.sessionId;
+  clearSpeakerSelection();
   currentSession = sid;
   role = teacher ? 'teacher' : 'student';
   const { token, key, ...session } = data;

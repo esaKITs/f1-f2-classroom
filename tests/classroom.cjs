@@ -84,10 +84,155 @@ async function downloadWithoutSave(p) {
   const [d] = await Promise.all([p.waitForEvent('download'), p.click('#exportCsvBtn')]);
   return fs.readFile(await d.path(), 'utf8');
 }
+async function testSpeakerFocus(t, tablet, s) {
+  const selected = () =>
+    t.evaluate(() =>
+      pointHitMaps
+        .get($('teacherCanvas'))
+        .filter((h) => h.focused)
+        .map((h) => h.row.participantId)
+    );
+  const invariant = () =>
+    t.evaluate(() => ({
+      summary: $('summaryBody').textContent,
+      ellipses: Array.from(
+        new DOMParser()
+          .parseFromString(buildSvgString(), 'image/svg+xml')
+          .querySelectorAll('path[opacity="0.82"]'),
+        (p) => p.getAttribute('d')
+      ),
+      measurements: exportRows(),
+      means: pointHitMaps
+        .get($('teacherCanvas'))
+        .filter((h) => h.kind === 'mean')
+        .map((h) => h.row),
+      settings,
+      settingsDirty,
+    }));
+  const before = await invariant();
+  assert.equal(before.ellipses.length, 4);
+  assert.deepEqual(await t.locator('#speakerSelect option').allTextContents(), [
+    '話者を選ぶ',
+    ...Array.from({ length: 10 }, (_, i) => 'ID ' + (i + 1)),
+  ]);
+  await t.click('#statusPanel');
+  await t.click('#inputStatusBody .status-detail-btn >> nth=0');
+  assert(await t.isVisible('.detail-row:not(.hidden)'));
+  assert.deepEqual(await selected(), []);
+  await assertView(t, 'speaker-roster');
+  await t.locator('#inputStatusBody tr.selectable').first().locator('td').nth(2).click();
+  await t.waitForSelector('#inputStatusDialog', { state: 'hidden' });
+  assert.deepEqual(await selected(), Array(4).fill('1'));
+  assert.deepEqual(await invariant(), before);
+  assert(await t.isDisabled('#prevSpeaker'));
+  assert.equal(await t.inputValue('#highlightId'), '1');
+  assert.equal(await tablet.inputValue('#speakerSelect'), '');
+  assert(await s.isHidden('#speakerControls'));
+  assert(await s.evaluate(() => !focusedSpeakerKey && !snapshot.data.some((p) => !!p.speakerKey)));
+  await assertView(t, 'speaker');
+  await translation(t, 'speaker');
+  // Verify output, including drawing operations, independent of the toolbar state.
+  const marks = await t.evaluate(() => {
+    const svg = new DOMParser().parseFromString(buildSvgString(), 'image/svg+xml');
+    const paths = (query) => Array.from(svg.querySelectorAll(query));
+    const hits = pointHitMaps.get($('teacherCanvas')).filter((h) => h.focused);
+    const expected = hits.map((h) => getColor(h.row.vowelKey)).sort();
+    const outlines = paths('path[stroke="#132b3d"]');
+    const fills = outlines.map((p) => p.nextElementSibling.nextElementSibling);
+    return {
+      expected,
+      colors: fills.map((p) => p.getAttribute('fill')).sort(),
+      opaque: fills.every((p) => p.getAttribute('opacity') === '1'),
+      shapes: hits.map((h) => itemMarker(h.row.vowelKey)),
+      faded: paths('path[opacity="0.15"][stroke="none"]').length,
+      leaked:
+        svg.documentElement.innerHTML.includes(focusedSpeakerKey) ||
+        JSON.stringify(exportRows()).includes(focusedSpeakerKey),
+    };
+  });
+  assert.deepEqual(marks.colors, marks.expected);
+  assert.equal(marks.opaque, true);
+  assert.equal(marks.faded, 36);
+  assert.equal(marks.leaked, false);
+  assert(new Set(marks.shapes).size > 1);
+  await t.click('#nextSpeaker');
+  assert.deepEqual(await selected(), Array(4).fill('2'));
+  await t.click('#prevSpeaker');
+  assert.deepEqual(await selected(), Array(4).fill('1'));
+  await t.click('#fullscreenBtn');
+  await t.waitForFunction(() => document.fullscreenElement === $('teacherChart'));
+  await t.selectOption('#speakerSelect', { label: 'ID 10' });
+  assert(await t.isDisabled('#nextSpeaker'));
+  await t.click('#prevSpeaker');
+  assert.deepEqual(await selected(), Array(4).fill('9'));
+  await assertView(t, 'speaker-fullscreen');
+  await t.click('#fullscreenExitBtn');
+  await t.waitForFunction(() => !document.fullscreenElement);
+  await t.click('#allSpeakers');
+  assert.deepEqual(await selected(), []);
+  assert.deepEqual(await invariant(), before);
+  await tablet.selectOption('#speakerSelect', { label: 'ID 3' });
+  await assertView(tablet, 'speaker-tablet');
+  await tablet.setViewportSize({ width: 390, height: 844 });
+  await tablet.click('#nextSpeaker');
+  await assertView(tablet, 'speaker-phone');
+  await tablet.setViewportSize({ width: 820, height: 1180 });
+  await tablet.click('#allSpeakers');
+  await t.click('#f1f2LangToggle');
+  await t.click('#statusPanel');
+  await t.waitForSelector('#speakerRowHint:text("Select a row")');
+  assert.equal(await t.locator('.speaker-id').first().getAttribute('title'), 'Highlight on chart');
+  await t.keyboard.press('Escape');
+  assert(await t.evaluate(() => document.activeElement === $('statusPanel')));
+  await t.click('#f1f2LangToggle');
+  await t.click('#statusPanel');
+  await t.locator('.speaker-id').first().press('Enter');
+  assert.deepEqual(await selected(), Array(4).fill('1'));
+  // Resubmit with a duplicate ID. The selection stays with the same submission.
+  const key = await t.evaluate(() => focusedSpeakerKey);
+  await submit(s, '2', 'male', [324, 2311]);
+  await t.waitForFunction(() => speakerChoices.filter((r) => r.id === '2').length === 2);
+  assert.equal(await t.evaluate(() => focusedSpeakerKey), key);
+  assert.deepEqual(await selected(), Array(4).fill('2'));
+  assert(
+    await t.evaluate(() => pointHitMaps.get($('teacherCanvas')).some((h) => h.focused && h.row.f1 === 324))
+  );
+  await t.click('#allSpeakers');
+  await t.click('#analysisToggle');
+  await t.fill('#highlightId', '2');
+  assert.deepEqual(await selected(), []);
+  assert((await t.innerText('#highlightHint')).includes('同じID'));
+  await t.selectOption('#speakerSelect', { label: 'ID 2 (1/2)' });
+  assert.deepEqual(await selected(), Array(4).fill('2'));
+  const first = await t.evaluate(() => focusedSpeakerKey);
+  await t.click('#nextSpeaker');
+  assert.deepEqual(await selected(), Array(4).fill('2'));
+  assert.notEqual(await t.evaluate(() => focusedSpeakerKey), first);
+  await submit(s, '1', 'male', [303, 2400]);
+  await t.waitForFunction(() => speakerChoices[0]?.id === '1');
+  await t.fill('#highlightId', '3');
+  assert.deepEqual(await selected(), Array(4).fill('3'));
+  await t.uncheck('#showPoints');
+  assert.deepEqual(await selected(), Array(4).fill('3'));
+  await t.click('#allSpeakers');
+  assert(await t.evaluate(() => !pointHitMaps.get($('teacherCanvas')).some((h) => h.kind === 'point')));
+  await t.check('#showPoints');
+  await t.click('#hideAnalysis');
+  await t.selectOption('#speakerSelect', { label: 'ID 1' });
+  await t.selectOption('#sexFilter', 'female');
+  assert.deepEqual(await selected(), []);
+  assert.equal(await t.locator('#speakerSelect option').count(), 6);
+  await t.selectOption('#sexFilter', 'all');
+  assert.deepEqual(await selected(), []);
+  console.log(
+    'Speaker row, keyboard, 1–10 order, fullscreen, tablet, phone, isolation, duplicate IDs, filters and SVG'
+  );
+}
+
 async function run(b) {
   let t = await page(b);
   await t.goto(site);
-  assert.equal(await t.title(), 'F1–F2 Classroom v1.3.0');
+  assert.equal(await t.title(), 'F1–F2 Classroom v1.3.1');
   assert(await t.isVisible('#home'));
   assert(!(await t.isVisible('#teacherView')));
   assert.equal(await t.evaluate(() => B1_FIREBASE_CONFIG.projectId), 'demo-classroom');
@@ -166,7 +311,7 @@ async function run(b) {
   assert(!(await s.inputValue('#hostUrl')));
   await s.click('#submitBtn');
   assert.match(await s.innerText('#studentStatus'), /ID/);
-  await submit(s, 'QA01', 'male', [430, 2020, 303, 2400]);
+  await submit(s, '1', 'male', [430, 2020, 303, 2400]);
   await t.waitForFunction(() => $('participantCount').textContent === '1');
   assert.equal(await s.locator('.measure.done').count(), 2);
   assert.match(await t.innerText('#summaryBody'), /303\s+2400/);
@@ -218,7 +363,7 @@ async function run(b) {
   assert(
     items[2].itemId !== items[3].itemId && items[2].color === items[3].color && items[2].marker !== items[3].marker
   );
-  await submit(s, 'QA01', 'male', [303, 2400, 430, 2111, 315, 2499, 345, 2320]);
+  await submit(s, '1', 'male', [303, 2400, 430, 2111, 315, 2499, 345, 2320]);
   await t.waitForFunction(() => snapshot.data.length === 4 && snapshot.data.some((r) => r.f1 === 345));
   assert.deepEqual(
     await t.evaluate(() =>
@@ -300,7 +445,7 @@ async function run(b) {
       380 + j * 3 + offset,
       2180 + j * j * 3,
     ];
-    await submit(other, 'QA' + String(j + 1).padStart(2, '0'), sex, values);
+    await submit(other, String(j + 1), sex, values);
     await other.context().close();
   }
   await s.waitForFunction(() => snapshot.participantCount === 10);
@@ -337,11 +482,10 @@ async function run(b) {
   await s.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await assertView(s, 'comparison');
   await translation(s, 'groups');
-  await t.waitForFunction(() => snapshot.participantCount === 10 && snapshot.data.every((d) => d.participantId));
-  await t.click('#statusPanel');
-  await t.click('#inputStatusBody button >> nth=0');
-  assert(await t.isVisible('.detail-row:not(.hidden)'));
-  await t.click('#closeStatusDialogBtn');
+  await t.waitForFunction(
+    () => snapshot.participantCount === 10 && snapshot.data.every((d) => d.participantId)
+  );
+  await testSpeakerFocus(t, tablet, s);
   await t.selectOption('#sexFilter', 'female');
   assert.equal(await t.evaluate(() => filteredData().length), 20);
   await t.selectOption('#sexFilter', 'all');
@@ -361,14 +505,19 @@ async function run(b) {
   await t.check('#polygonCompareEnabled');
   await t.check('#showLegend');
   await t.selectOption('#graphStyle', 'high-visibility');
+  await t.selectOption('#speakerSelect', { label: 'ID 1' });
   await translation(t, 'analysis');
   await t.click('#saveSettingsBtn');
   await s.waitForFunction(() => settings.graphStyle === 'high-visibility');
   assert((await download(t, 'exportPngBtn', 'png')).subarray(1, 4).toString() === 'PNG');
   const svg = (await download(t, 'exportSvgBtn', 'svg')).toString();
   assert(svg.includes('</svg>') && svg.includes('stroke-dasharray') && svg.includes('<path'));
+  assert(svg.includes('選択中の話者') && svg.includes('stroke="#132b3d"'));
+  assert(await s.evaluate(() => !focusedSpeakerKey && !('highlightId' in settings)));
   const csv = (await download(t, 'exportCsvBtn', 'csv')).toString();
-  assert(csv.includes('beat') && csv.includes('seat') && csv.includes('QA10') && csv.split('\r\n').length === 41);
+  assert(
+    csv.includes('beat') && csv.includes('seat') && csv.includes(',10,') && csv.split('\r\n').length === 41
+  );
   assert((await download(t, 'exportXlsxBtn', 'xlsx')).subarray(0, 2).toString() === 'PK');
   console.log(
     'F/G: 10 IDs, all four distributions, counts, private roster, filters, equations, references, polygon, exports and languages'
@@ -412,6 +561,9 @@ async function run(b) {
   assert.equal(await t.innerText('.openClass'), '結果を見る');
   await t.click('.openClass');
   await t.waitForSelector('#teacherView');
+  assert.equal(await t.inputValue('#speakerSelect'), '');
+  await t.selectOption('#speakerSelect', { label: 'ID 4' });
+  assert.equal(await t.inputValue('#highlightId'), '4');
   await t.click('#analysisToggle');
   assert.equal((await download(t, 'exportCsvBtn', 'csv')).toString().split('\r\n').length, 41);
   await t.click('#management');

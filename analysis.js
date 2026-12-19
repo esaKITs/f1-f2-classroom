@@ -1,5 +1,5 @@
 /* esaKITs — F1–F2 Classroom. Copyright 2026 Tetsuya Esaki / esaKITs.
- * Apache License 2.0. Adapted from v1.2.0 for item-based charts and exports.
+ * Apache License 2.0. v1.3.1 adds local speaker selection to host charts and image exports.
  */
 const BASE_VOWELS = {
   'ja:i': { language: 'ja', label: '/i/', group: 'ja' },
@@ -343,8 +343,12 @@ function bindEvents() {
       renderAll();
     })
   );
-  ['sexFilter', 'highlightId', 'showPoints', 'showMean', 'showReference', 'showLegend', 'showGrid'].forEach((id) =>
-    $(id).addEventListener(id === 'highlightId' ? 'input' : 'change', () => {
+  $('highlightId').addEventListener('input', () => {
+    focusedSpeakerKey = '';
+    renderAll();
+  });
+  ['sexFilter', 'showPoints', 'showMean', 'showReference', 'showLegend', 'showGrid'].forEach((id) =>
+    $(id).addEventListener('change', () => {
       readSettingsFromUI();
       if (['showPoints', 'showMean', 'showLegend', 'showGrid'].includes(id)) settingsDirty = true;
       renderAll();
@@ -415,6 +419,21 @@ function bindEvents() {
   });
   $('fullscreenBtn').addEventListener('click', enterFullscreen);
   $('fullscreenExitBtn').addEventListener('click', exitFullscreen);
+  document.addEventListener('fullscreenchange', () => {
+    // Keep tooltips inside the fullscreen element.
+    (document.fullscreenElement || document.body).append($('pointTooltip'));
+    hidePointTooltip();
+    renderAll();
+  });
+  $('speakerSelect').addEventListener('change', (e) =>
+    selectSpeaker(speakerChoices[e.target.selectedIndex - 1])
+  );
+  $('prevSpeaker').addEventListener('click', () => stepSpeaker(-1));
+  $('nextSpeaker').addEventListener('click', () => stepSpeaker(1));
+  $('allSpeakers').addEventListener('click', () => {
+    selectSpeaker(null);
+    $('speakerSelect').focus({ preventScroll: true });
+  });
   $('statusPanel').addEventListener('click', openInputStatus);
   $('statusDetailsBtn').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -945,7 +964,7 @@ function drawPointValueLabels(c, points, groups, highlightId, X, Y, L, R, T, B) 
     return;
   }
   const list =
-    mode === 'highlight' ? (highlightId ? points.filter((p) => p.participantId === highlightId) : []) : points;
+    mode === 'highlight' ? (highlightId ? points.filter((p) => isHighlighted(p, highlightId)) : []) : points;
   list.forEach((p) => {
     const x = X(Number(p.f2)),
       y = Y(Number(p.f1));
@@ -1013,7 +1032,7 @@ function selectedSourceRecords(source, visiblePoints, highlightId) {
   if (source === 'femaleMean') return all.filter((p) => p.sex === 'female');
   if (source === 'noanswerMean')
     return all.filter((p) => p.sex === 'noanswer' || p.sex === 'unspecified' || !p.sex);
-  if (source === 'highlight') return highlightId ? all.filter((p) => p.participantId === highlightId) : [];
+  if (source === 'highlight') return highlightId ? all.filter((p) => isHighlighted(p, highlightId)) : [];
   if (source === 'referenceMean') return referenceData.filter((p) => keys.includes(p.vowelKey));
   return [];
 }
@@ -1153,7 +1172,7 @@ function drawComparisonLines(c, groups, points, highlightId, X, Y, L, R, T, B, o
   }
   if ((mode === 'highlight' || mode === 'both') && highlightId && opts.showPoints !== false) {
     const by = Object.create(null);
-    points.filter((p) => p.participantId === highlightId).forEach((p) => (by[p.vowelKey] = p));
+    points.filter((p) => isHighlighted(p, highlightId)).forEach((p) => (by[p.vowelKey] = p));
     const seq = keys
       .map((k) => (by[k] ? { x: X(Number(by[k].f2)), y: Y(Number(by[k].f1)), key: k } : null))
       .filter(inside);
@@ -1168,7 +1187,8 @@ function drawComparisonLines(c, groups, points, highlightId, X, Y, L, R, T, B, o
   if (settings.referenceArrows && opts.showReference && referenceData.length) {
     const rg = groupByKey(referenceData.filter((p) => keys.includes(p.vowelKey)));
     const own = {};
-    if (highlightId) points.filter((p) => p.participantId === highlightId).forEach((p) => (own[p.vowelKey] = p));
+    if (highlightId)
+      points.filter((p) => isHighlighted(p, highlightId)).forEach((p) => (own[p.vowelKey] = p));
     keys.forEach((k) => {
       const target = mean(rg[k] || []);
       if (!target) return;
@@ -1324,12 +1344,7 @@ function makeExportCanvas(scale) {
   cv.style.width = Math.max(640, Math.round(src.width)) + 'px';
   cv.style.height = Math.max(420, Math.round(src.height)) + 'px';
   document.body.appendChild(cv);
-  drawChart(
-    cv,
-    filteredData(),
-    $('highlightId').value.trim(),
-    exportChartOpts($('exportBackground').value, scale)
-  );
+  drawChart(cv, filteredData(), focusedSpeakerKey, exportChartOpts($('exportBackground').value, scale));
   return cv;
 }
 function exportPng() {
@@ -1509,7 +1524,7 @@ function buildSvgString() {
       getContext: () => ctx,
       addEventListener: () => {},
     };
-  drawChart(fake, filteredData(), $('highlightId').value.trim(), exportChartOpts($('exportBackground').value, 1));
+  drawChart(fake, filteredData(), focusedSpeakerKey, exportChartOpts($('exportBackground').value, 1));
   return ctx.toSvg();
 }
 function exportSvg() {
@@ -1526,6 +1541,9 @@ function exportSvg() {
   }
 }
 
+function isHighlighted(point, key) {
+  return !!key && (role === 'teacher' ? point.speakerKey : point.participantId) === key;
+}
 function filteredData() {
   let d = (snapshot.data || []).filter((x) => settings.selectedVowels.includes(x.vowelKey));
   if (role === 'teacher') {
@@ -1536,7 +1554,6 @@ function filteredData() {
 }
 function renderAll() {
   if (!currentSession) return;
-  updateEllipseHelp();
   if (role === 'teacher') renderTeacher();
   else renderStudent();
 }
@@ -1564,7 +1581,9 @@ function updateEllipseHelp() {
   if (n) {
     n.replaceChildren();
     for (const text of [
-      '薄い記号は個々の測定値、大きな記号は平均、中抜きの記号は参照データです。',
+      focusedSpeakerKey
+        ? '輪郭を二重にした記号が選択中の話者です。平均と楕円は表示対象全体のものです。'
+        : '薄い記号は個々の測定値、大きな記号は平均、中抜きの記号は参照データです。',
       '点や平均にカーソルを合わせると値が表示されます。',
       ellipseLabel(),
     ]) {
@@ -1578,11 +1597,23 @@ function renderTeacher() {
   $('saveSettingsBtn').classList.toggle('pending', settingsDirty);
   drawLegend('hostLegend');
   const fd = filteredData();
+  const rows = inputStatusRows();
+  const visible = new Set(
+    fd
+      .filter(
+        (p) =>
+          p.f1 >= settings.f1Min && p.f1 <= settings.f1Max && p.f2 >= settings.f2Min && p.f2 <= settings.f2Max
+      )
+      .map((p) => p.speakerKey)
+  );
+  syncSpeakerControls(rows, visible);
+  if (!$('inputStatusDialog').classList.contains('hidden')) buildInputStatusTable(rows);
+  updateEllipseHelp();
   $('participantCount').textContent = snapshot.participantCount || 0;
   $('dataPointCount').textContent = snapshot.dataPointCount || 0;
   $('visibleDataCount').textContent = fd.length;
   $('topStat').textContent = currentSession ? snapshot.sessionName || '' : '';
-  drawChart($('teacherCanvas'), fd, $('highlightId').value.trim(), {
+  drawChart($('teacherCanvas'), fd, focusedSpeakerKey, {
     showPoints: settings.showPoints,
     showMean: settings.showMean,
     ellipseMode: settings.ellipseMode,
@@ -1650,7 +1681,7 @@ function bindPointHover(canvas) {
     for (const h of hits) {
       const d = Math.hypot(h.x - x, h.y - y);
       const limit = h.kind === 'mean' ? 12 : 9;
-      if (d <= limit && d < bestD) {
+      if (d <= limit && (d < bestD || (d === bestD && h.focused && !best?.focused))) {
         best = h;
         bestD = d;
       }
@@ -1776,8 +1807,16 @@ function drawChart(canvas, data, highlightId, opts) {
   };
   drawPlotTitle(c, L, R, T, B);
   const points = data.filter((p) => Number.isFinite(Number(p.f1)) && Number.isFinite(Number(p.f2)));
-  const hoverHits = (opts.showPoints ? points : [])
-    .map((p) => ({ kind: 'point', row: p, x: X(Number(p.f2)), y: Y(Number(p.f1)) }))
+  const focusing = role === 'teacher' && !!highlightId;
+  const highlighted = points.filter((p) => isHighlighted(p, highlightId));
+  const hoverHits = (opts.showPoints ? points : focusing ? highlighted : [])
+    .map((p) => ({
+      kind: 'point',
+      row: p,
+      x: X(Number(p.f2)),
+      y: Y(Number(p.f1)),
+      focused: focusing && isHighlighted(p, highlightId),
+    }))
     .filter((h) => h.x >= L && h.x <= R && h.y >= T && h.y <= B);
   bindPointHover(canvas);
   const aggregatePoints = (opts.aggregateData || points).filter(
@@ -1817,15 +1856,14 @@ function drawChart(canvas, data, highlightId, opts) {
       const x = X(Number(p.f2)),
         y = Y(Number(p.f1));
       if (x < L || x > R || y < T || y > B) return;
-      const hi = highlightId && p.participantId === highlightId;
-      if (!hi)
+      if (!isHighlighted(p, highlightId))
         drawMarker(
           c,
           x,
           y,
           itemMarker(p.vowelKey),
           getColor(p.vowelKey),
-          Number(settings.pointAlpha ?? 0.4),
+          focusing ? Math.min(0.15, settings.pointAlpha ?? 0.4) : Number(settings.pointAlpha ?? 0.4),
           Number(settings.pointSize ?? 3.5)
         );
     });
@@ -1839,7 +1877,11 @@ function drawChart(canvas, data, highlightId, opts) {
         y = Y(mu.f1),
         v = VOWELS[key] || { language: 'ja', label: key };
       if (x < L || x > R || y < T || y > B) return;
+      c.save();
+      // Keep the aggregate visible, with less emphasis than the individual.
+      if (focusing) c.globalAlpha = 0.5;
       drawMeanMarker(c, x, y, itemMarker(key), getColor(key));
+      c.restore();
       meanLabels.push({ x, y, color: getColor(key), text: v.label });
     });
   if (opts.showReference && referenceData.length)
@@ -1851,24 +1893,30 @@ function drawChart(canvas, data, highlightId, opts) {
         if (x < L || x > R || y < T || y > B) return;
         drawOutlineMarker(c, x, y, itemMarker(p.vowelKey), getColor(p.vowelKey), 5);
       });
-  if (opts.showPoints && highlightId)
-    points
-      .filter((p) => p.participantId === highlightId)
-      .forEach((p) => {
-        const x = X(Number(p.f2)),
-          y = Y(Number(p.f1));
-        if (x < L || x > R || y < T || y > B) return;
-        drawStar(c, x, y, 8, getColor(p.vowelKey));
-      });
+  if (!focusing && opts.showPoints)
+    highlighted.forEach((p) => {
+      const x = X(Number(p.f2)),
+        y = Y(Number(p.f1));
+      if (x >= L && x <= R && y >= T && y <= B) drawStar(c, x, y, 8, getColor(p.vowelKey));
+    });
   drawModels(c, X, Y, L, R, T, B, hoverHits);
   if (!(settings.polygonCompareEnabled && settings.polygonShowLabels && role === 'teacher'))
     labelMeasurements(
       c,
       meanLabels,
-      hoverHits.filter((h) => h.kind !== 'point'),
-      { L, R, T, B }
+      hoverHits.filter((h) => h.kind !== 'point' || h.focused),
+      { L, R, T, B },
+      false,
+      focusing
     );
-  if (opts.showLegend) drawCanvasLegend(c, L, R, T, B, opts.legendPosition || 'bottom-left');
+  if (opts.showLegend) drawCanvasLegend(c, L, R, T, B, opts.legendPosition || 'bottom-left', focusing);
+  // Paint last, so a class mean or model at the same coordinates cannot hide the selection.
+  if (focusing)
+    for (const hit of hoverHits) {
+      if (!hit.focused) continue;
+      const key = hit.row.vowelKey;
+      drawSpeakerMarker(c, hit.x, hit.y, itemMarker(key), getColor(key), 1.5 * (settings.pointSize ?? 3.5));
+    }
 }
 let teacherTitleHit = null,
   teacherF1LabelHit = null,
@@ -1899,7 +1947,7 @@ function drawPlotTitle(c, L, R, T, B) {
   };
   c.restore();
 }
-function drawCanvasLegend(c, L, R, T, B, pos) {
+function drawCanvasLegend(c, L, R, T, B, pos, focusing) {
   const items = settings.selectedVowels.map((key) => ({ key, v: VOWELS[key] })).filter((x) => x.v);
   if (!items.length) return;
   c.save();
@@ -1908,10 +1956,15 @@ function drawCanvasLegend(c, L, R, T, B, pos) {
   c.font = `700 ${fs}px ${ff}`;
   const lineH = Math.max(22, fs + 7),
     pad = 8;
-  const maxLabel = Math.max(...items.map((x) => c.measureText(x.v.full).width), 108);
+  const speakerLabel = focusing ? F1F2_I18N.t('選択中の話者') : '';
+  const maxLabel = Math.max(
+    ...items.map((x) => c.measureText(x.v.full).width),
+    c.measureText(speakerLabel).width,
+    108
+  );
   const polyRows = settings.polygonCompareEnabled ? 2 : 0;
   const boxW = Math.max(maxLabel + 40, polyRows ? 220 : 0),
-    boxH = pad * 2 + items.length * lineH + 22 + polyRows * 22;
+    boxH = pad * 2 + (items.length + Number(focusing)) * lineH + polyRows * 22;
   let x = L + 10,
     y = B - boxH - 10;
   if (pos === 'bottom-right') {
@@ -1944,20 +1997,21 @@ function drawCanvasLegend(c, L, R, T, B, pos) {
     c.textBaseline = 'middle';
     c.fillText(it.v.full, x + 25, yy);
   });
-  const sy = y + pad + items.length * lineH + 11;
-  drawStar(c, x + 14, sy, 6, '#475467');
-  c.fillStyle = '#344054';
-  c.font = `500 ${Math.max(11, fs - 2)}px ${ff}`;
-  c.textAlign = 'left';
-  c.textBaseline = 'middle';
-  c.fillText('自分／指定ID', x + 25, sy);
+  let sy = y + pad + items.length * lineH;
+  if (focusing) {
+    drawSpeakerMarker(c, x + 14, sy + lineH / 2, 'circle', '#475467', 4);
+    c.fillStyle = '#344054';
+    c.font = `500 ${Math.max(11, fs - 2)}px ${ff}`;
+    c.fillText(speakerLabel, x + 25, sy + lineH / 2);
+    sy += lineH;
+  }
   if (settings.polygonCompareEnabled) {
     const rows = [
       [settings.polygonAStyle || DEFAULT_SETTINGS.polygonAStyle, polygonSourceLabel(settings.polygonSourceA)],
       [settings.polygonBStyle || DEFAULT_SETTINGS.polygonBStyle, polygonSourceLabel(settings.polygonSourceB)],
     ];
     rows.forEach((r, i) => {
-      const yy = sy + 22 * (i + 1),
+      const yy = sy + 22 * i + 11,
         st = r[0];
       c.save();
       c.strokeStyle = st.color || '#2563eb';
@@ -1978,15 +2032,15 @@ function drawCanvasLegend(c, L, R, T, B, pos) {
   c.restore();
 }
 function enterFullscreen() {
-  const el = $('teacherChartShell');
+  const el = $('teacherChart');
   if (el?.requestFullscreen)
-    el.requestFullscreen()
-      .then(() => renderAll())
-      .catch(() => setStatus('teacherStatus', '全画面表示を開始できませんでした。', 'warning'));
+    el.requestFullscreen().catch(() =>
+      setStatus('teacherStatus', '全画面表示を開始できませんでした。', 'warning')
+    );
   else setStatus('teacherStatus', 'このブラウザでは全画面表示を利用できません。', 'warning');
 }
 function exitFullscreen() {
-  if (document.fullscreenElement) document.exitFullscreen().then(() => renderAll());
+  if (document.fullscreenElement) document.exitFullscreen();
 }
 function bindTitleDragging() {
   const cv = $('teacherCanvas');
@@ -2058,40 +2112,117 @@ function formatTimestamp(x) {
   if (Number.isNaN(d.getTime())) return String(x);
   return d.toLocaleString('ja-JP', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
+// Local to the host tab. A displayed ID can belong to more than one submission.
+let focusedSpeakerKey = '';
+let speakerChoices = [];
+const speakerOrder = new Intl.Collator('ja', { numeric: true });
+function clearSpeakerSelection() {
+  focusedSpeakerKey = '';
+  speakerChoices = [];
+  $('highlightId').value = '';
+  $('highlightHint').textContent = '';
+  $('speakerAnnouncement').textContent = '';
+  const select = $('speakerSelect');
+  select.replaceChildren(select.options[0]);
+  select.disabled = true;
+  select.removeAttribute('title');
+  for (const id of ['prevSpeaker', 'nextSpeaker', 'allSpeakers']) $(id).hidden = true;
+  $('inputStatusBody').replaceChildren();
+}
+function selectSpeaker(row) {
+  focusedSpeakerKey = row?.key || '';
+  $('highlightId').value = row?.id || '';
+  hidePointTooltip();
+  renderAll();
+}
+function stepSpeaker(delta) {
+  const index = speakerChoices.findIndex((row) => row.key === focusedSpeakerKey);
+  if (index >= 0 && speakerChoices[index + delta]) selectSpeaker(speakerChoices[index + delta]);
+}
+function syncSpeakerControls(rows, visible) {
+  const select = $('speakerSelect');
+  const choices = rows.filter((row) => visible.has(row.key));
+  // Leave the native select intact across live refreshes when only values change.
+  if (
+    choices.length !== speakerChoices.length ||
+    choices.some((r, i) => r.key !== speakerChoices[i].key || r.label !== speakerChoices[i].label)
+  ) {
+    select.replaceChildren(select.options[0]);
+    choices.forEach((row, index) => {
+      const option = new Option('ID ' + row.label, String(index));
+      option.dataset.i18nSkip = '';
+      select.add(option);
+    });
+  }
+  speakerChoices = choices;
+  select.disabled = !choices.length;
+  if (select.disabled) select.title = '強調できる測定点がありません。';
+  else select.removeAttribute('title');
+  const input = $('highlightId');
+  const typed = input.value.trim();
+  let hint = '';
+  if (focusedSpeakerKey) {
+    // Never transfer focus to a different submission when a filter or ID changes.
+    const current = choices.find((row) => row.key === focusedSpeakerKey);
+    if (!current) focusedSpeakerKey = input.value = '';
+    else if (typed !== current.id) input.value = current.id;
+  } else if (typed) {
+    const matches = rows.filter((row) => row.id === typed);
+    if (matches.length > 1) hint = '同じIDが複数あります。グラフ上の一覧から選んでください。';
+    else if (matches.length && visible.has(matches[0].key)) focusedSpeakerKey = matches[0].key;
+    else hint = 'このIDは現在の表示対象にありません。';
+  }
+  $('highlightHint').textContent = hint;
+  const index = choices.findIndex((row) => row.key === focusedSpeakerKey);
+  if (select.selectedIndex !== index + 1) select.selectedIndex = index + 1;
+  for (const id of ['prevSpeaker', 'nextSpeaker', 'allSpeakers']) $(id).hidden = index < 0;
+  $('prevSpeaker').disabled = index <= 0;
+  $('nextSpeaker').disabled = index >= choices.length - 1;
+  const message = index < 0 ? '' : F1F2_I18N.t('選択中の話者') + ' ID ' + choices[index].label;
+  if ($('speakerAnnouncement').textContent !== message) $('speakerAnnouncement').textContent = message;
+}
 function inputStatusRows() {
   const selected = settings.selectedVowels || [];
-  const by = Object.create(null);
-  (snapshot.data || []).forEach((r) => {
+  const by = new Map();
+  for (const r of snapshot.data || []) {
     const id = String(r.participantId || '').trim();
-    if (!id) return;
-    const o = by[id] || (by[id] = { id, sex: r.sex || 'noanswer', records: {}, last: '' });
-    o.sex = r.sex || o.sex;
-    if (selected.includes(r.vowelKey)) o.records[r.vowelKey] = r;
-    if (r.timestamp && (!o.last || new Date(r.timestamp) > new Date(o.last))) o.last = r.timestamp;
-  });
-  return Object.values(by)
-    .map((o) => {
-      const done = selected.filter((k) => o.records[k]).length,
-        missing = selected.filter((k) => !o.records[k]).map((k) => VOWELS[k]?.full || k);
-      return {
-        ...o,
-        done,
-        total: selected.length,
-        missing,
-        points: Object.keys(o.records).length,
-        complete: selected.length > 0 && done === selected.length,
-      };
-    })
-    .sort((a, b) => Number(a.complete) - Number(b.complete) || a.id.localeCompare(b.id, 'ja'));
+    const key = r.speakerKey;
+    if (!id || !key) continue;
+    if (!by.has(key))
+      by.set(key, { key, id, sex: r.sex || 'noanswer', records: Object.create(null), last: '' });
+    const row = by.get(key);
+    if (selected.includes(r.vowelKey) && Number.isFinite(r.f1) && Number.isFinite(r.f2))
+      row.records[r.vowelKey] = r;
+    if (r.timestamp && (!row.last || new Date(r.timestamp) > new Date(row.last))) row.last = r.timestamp;
+  }
+  const rows = Array.from(by.values()).sort(
+    (a, b) => speakerOrder.compare(a.id, b.id) || a.id.localeCompare(b.id) || a.key.localeCompare(b.key)
+  );
+  const counts = new Map(),
+    seen = new Map();
+  for (const row of rows) counts.set(row.id, (counts.get(row.id) || 0) + 1);
+  for (const row of rows) {
+    seen.set(row.id, (seen.get(row.id) || 0) + 1);
+    row.label =
+      counts.get(row.id) > 1 ? row.id + ' (' + seen.get(row.id) + '/' + counts.get(row.id) + ')' : row.id;
+    row.done = Object.keys(row.records).length;
+    row.total = selected.length;
+    row.complete = row.total > 0 && row.done === row.total;
+    row.missing = selected.filter((k) => !row.records[k]).map((k) => VOWELS[k]?.full || k);
+  }
+  return rows;
 }
+let statusOpener;
 function closeInputStatus() {
   const d = $('inputStatusDialog');
-  if (!d) return;
+  if (!d || d.classList.contains('hidden')) return;
   d.classList.add('hidden');
   d.style.display = 'none';
   document.body.style.overflow = '';
+  statusOpener?.focus({ preventScroll: true });
 }
 function openInputStatus() {
+  statusOpener = document.activeElement;
   const d = $('inputStatusDialog');
   if (!d) return;
   d.classList.remove('hidden');
@@ -2100,6 +2231,7 @@ function openInputStatus() {
   document.body.style.overflow = 'hidden';
   try {
     buildInputStatusTable();
+    $('closeStatusDialogBtn').focus();
   } catch (err) {
     const body = $('inputStatusBody');
     if (body)
@@ -2110,19 +2242,32 @@ function openInputStatus() {
     console.error(err);
   }
 }
-function buildInputStatusTable() {
-  const body = $('inputStatusBody'),
-    rows = inputStatusRows();
-  body.innerHTML = '';
+function buildInputStatusTable(rows = inputStatusRows()) {
+  const body = $('inputStatusBody');
+  const expanded = new Set();
+  const active = document.activeElement;
+  const activeRow = active?.closest('tr')?.speakerKey;
+  for (const tr of body.querySelectorAll('.detail-row:not(.hidden)')) expanded.add(tr.speakerKey);
+  body.replaceChildren();
   $('statusDialogSummary').textContent =
     `${rows.filter((x) => x.complete).length}/${rows.length}人 完了 ・ 対象 ${settings.selectedVowels.length}項目`;
+  const available = new Set(speakerChoices.map((r) => r.key));
   rows.forEach((r, idx) => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td><b>${esc(r.id)}</b></td><td>${sexLabel(r.sex)}</td><td><span class="completion ${r.complete ? 'done' : 'pending'}">${r.complete ? '完了' : '未完了'} ${r.done}/${r.total}</span></td><td>${r.missing.length ? esc(r.missing.join(' ')) : '—'}</td><td>${r.points}</td><td>${esc(formatTimestamp(r.last))}</td><td><button class="small status-detail-btn" type="button" data-detail="${idx}">値を見る</button></td>`;
+    tr.speakerKey = r.key;
+    const enabled = available.has(r.key);
+    const focused = r.key === focusedSpeakerKey;
+    tr.classList.toggle('selectable', enabled);
+    tr.classList.toggle('is-focused', focused);
+    tr.innerHTML = `<td><button type="button" class="speaker-id" title="${enabled ? 'グラフで強調' : '表示対象外'}"
+      aria-pressed="${focused}" ${enabled ? '' : 'disabled'}>${esc(r.label)}</button></td>
+      <td>${sexLabel(r.sex)}</td><td><span class="completion ${r.complete ? 'done' : 'pending'}">${r.complete ? '完了' : '未完了'} ${r.done}/${r.total}</span></td>
+      <td>${r.missing.length ? esc(r.missing.join(' ')) : '—'}</td><td>${r.done}</td><td>${esc(formatTimestamp(r.last))}</td>
+      <td><button class="small status-detail-btn" type="button" data-detail="${idx}">値を見る</button></td>`;
     body.appendChild(tr);
     const dr = document.createElement('tr');
-    dr.className = 'detail-row hidden';
-    dr.dataset.detailRow = String(idx);
+    dr.speakerKey = r.key;
+    dr.className = 'detail-row';
     const vals = settings.selectedVowels
       .map((k) => {
         const v = VOWELS[k],
@@ -2132,10 +2277,28 @@ function buildInputStatusTable() {
       .join('');
     dr.innerHTML = `<td colspan="7"><div class="detail-values"><table><thead><tr><th>母音</th><th>F1 (Hz)</th><th>F2 (Hz)</th></tr></thead><tbody>${vals}</tbody></table></div></td>`;
     body.appendChild(dr);
-    tr.querySelector('[data-detail]').addEventListener('click', () => {
-      dr.classList.toggle('hidden');
-      tr.querySelector('[data-detail]').textContent = dr.classList.contains('hidden') ? '値を見る' : '閉じる';
+    const details = tr.querySelector('[data-detail]');
+    function expand(open) {
+      dr.classList.toggle('hidden', !open);
+      details.textContent = open ? '閉じる' : '値を見る';
+      details.setAttribute('aria-expanded', String(open));
+    }
+    expand(expanded.has(r.key));
+    details.addEventListener('click', () => expand(dr.classList.contains('hidden')));
+    tr.addEventListener('click', (event) => {
+      if (!enabled || event.target.closest('[data-detail]')) return;
+      closeInputStatus();
+      selectSpeaker(r);
+      $('speakerSelect').focus({ preventScroll: true });
+      const tools = $('speakerControls').getBoundingClientRect();
+      const bar = document.querySelector('.classbar').getBoundingClientRect();
+      if (tools.top < bar.bottom || tools.bottom > window.innerHeight)
+        $('teacherChart').scrollIntoView({ block: 'start' });
     });
+    if (activeRow === r.key)
+      (active.matches('[data-detail]') ? details : tr.querySelector('.speaker-id')).focus({
+        preventScroll: true,
+      });
   });
   if (!rows.length) {
     const tr = document.createElement('tr');
@@ -2165,24 +2328,21 @@ function drawMarker(c, x, y, shape, color, alpha = 1, r = 4) {
   c.save();
   c.globalAlpha = alpha;
   c.fillStyle = color;
-  c.strokeStyle = color;
-  c.beginPath();
-  if (shape === 'square') {
-    c.rect(x - r, y - r, r * 2, r * 2);
-  } else if (shape === 'diamond') {
-    c.moveTo(x, y - r - 1);
-    c.lineTo(x + r + 1, y);
-    c.lineTo(x, y + r + 1);
-    c.lineTo(x - r - 1, y);
-    c.closePath();
-  } else if (shape === 'triangle') {
-    c.moveTo(x, y - r - 2);
-    c.lineTo(x + r + 2, y + r);
-    c.lineTo(x - r - 2, y + r);
-    c.closePath();
-  } else {
-    c.arc(x, y, r, 0, Math.PI * 2);
-  }
+  markerPath(c, x, y, shape, r);
+  c.fill();
+  c.restore();
+}
+function drawSpeakerMarker(c, x, y, shape, color, r) {
+  c.save();
+  c.globalAlpha = 1;
+  markerPath(c, x, y, shape, r);
+  c.strokeStyle = '#132b3d';
+  c.lineWidth = 8;
+  c.stroke();
+  c.strokeStyle = '#fff';
+  c.lineWidth = 4.25;
+  c.stroke();
+  c.fillStyle = color;
   c.fill();
   c.restore();
 }
@@ -2208,9 +2368,9 @@ function markerPath(c, x, y, shape, r) {
 
 // Place labels around the measurements without changing their coordinates.
 // Only text moves. Dense plots can fall back to the external item key.
-function labelMeasurements(c, labels, obstacles, { L, R, T, B }, compact = false) {
+function labelMeasurements(c, labels, obstacles, { L, R, T, B }, compact = false, subtle = false) {
   const size = compact ? 11 : Number(settings.phonemeFontSize) || 15;
-  const badge = compact || settings.phonemeBadgeStyle !== 'text';
+  const badge = compact || (!subtle && settings.phonemeBadgeStyle !== 'text');
   const placed = obstacles.map((p) => ({ x: p.x, y: p.y, w: 20, h: 20 }));
   c.save();
   c.font = `700 ${size}px ${settings.phonemeFont || 'sans-serif'}`;

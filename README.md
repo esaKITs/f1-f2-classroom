@@ -1,4 +1,4 @@
-# F1–F2 Classroom v1.3.0
+# F1–F2 Classroom v1.3.1
 
 [公開ページを開く](https://esakits.github.io/f1-f2-classroom/) · [変更履歴](CHANGELOG.md) · [検証記録](TEST_REPORT.md)
 
@@ -25,6 +25,7 @@
 | したいこと | 操作 |
 | --- | --- |
 | 入力状況を確認する | 授業名の横の「参加者」を押します。人数は1件以上送信したブラウザーの数です。 |
+| 一人ずつアドバイスする | グラフ上の「話者を選ぶ」でIDを選び、「次」で次の学生へ進みます。全画面でも操作できます。 |
 | 項目や順番を変える | 「測定項目」で編集し、「変更を保存」を押します。学生の入力中の値は同じ項目に残ります。 |
 | 例語の誤記を直す | 同じ行を編集します。別の測定として扱うときは新しい行にしてください。 |
 | 学生画面を確認する | 「学生画面を確認」で別タブを開きます。ホスト権限のあるブラウザーでは戻るリンクも表示されます。この画面からの送信も実データになります。 |
@@ -33,6 +34,16 @@
 | 提出を締め切る | 「セッション管理」→「授業を終了」を選びます。履歴の「結果を見る」で閲覧・出力でき、受付は自動で再開しません。 |
 | 同じ授業で再度提出を受ける | 「セッション管理」→「送信受付を再開」を選びます。参加者URLは変わりません。 |
 | 端末の履歴だけを消す | 履歴行のごみ箱「履歴から削除」を選びます。授業や提出済みデータは残ります。 |
+
+### 一人ずつ母音の位置を見比べる
+
+1. グラフ上の「話者を選ぶ」で「ID 1」を選びます。「参加者」から一覧の行を選んでも同じ表示になります。「値を見る」では測定値だけを開けます。
+2. その人が提出した各項目の点が、元の色と形のまま大きくなり、白と濃紺の二重の縁が付きます。ほかの人の点は薄くなります。平均と楕円は引き続き表示対象の集団から計算します。
+3. 「次」「前」でIDの番号順に切り替えます。「全員に戻る」で強調を解除します。授業を投影中はグラフ上の操作だけで進めると、一覧の性別や入力状況を映さずに済みます。
+
+選択は操作中の教師タブだけに反映されます。表示対象と軸の範囲に入る測定点がある人だけを選べます。個人点を非表示にしていても、選んだ人の点は一時的に表示します。同じIDが複数あるときは提出元ごとに分けて表示します。括弧内の番号は区別用です。必要に応じて「値を見る」で本人の測定値と照合してください。
+
+PNG・SVGには現在の強調が反映されます。選んだ人のIDは図に自動で入れません。CSV・Excelには引き続き全提出データが入ります。
 
 ### ホストURLの取り扱い
 
@@ -58,6 +69,8 @@
 ## English quick start
 
 Choose **Create a new class**, enter a class name and add a row for each phoneme and word. Repeated phonemes can have different words and measurements. Choose **Start class**, then **Invite students**. Share only the participant URL, QR code or class code. Students enter an ID, optionally select their sex, and submit their F1 and F2 values in Hz.
+
+For individual feedback, use **Choose speaker** above the chart or select a row under **Participants**. Double outlines mark that speaker’s measurements. **Next** and **Prev** also work in full screen. **Show everyone** clears the selection. The means and ellipses still describe the displayed group. Selection stays in the current host tab and is included in chart images without adding the ID.
 
 Use **Recent classes** to return to the host view. Keep the host URL and recovery key private. Replacing the host URL revokes both old credentials. Ending a class stops submissions. **View results** opens the saved class without reopening submissions. Use **Analysis & export** for charts and data.
 
