@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   esaKITs — F1–F2 Classroom
-  Modified for v1.3.0, classroom workflow and measurement items.
+  Modified for v1.3.1, teacher speaker selection and point highlighting.
   Copyright 2026 Tetsuya Esaki / esaKITs — Enhanced Smart AI Kits
 
   Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,10 +24,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>F1–F2 Classroom v1.3.0</title>
+    <title>F1–F2 Classroom v1.3.1</title>
     <meta name="referrer" content="no-referrer" />
-    <link rel="stylesheet" href="analysis.css?v=1.3.0" />
-    <link rel="stylesheet" href="classroom.css?v=1.3.0" />
+    <link rel="stylesheet" href="analysis.css?v=1.3.1" />
+    <link rel="stylesheet" href="classroom.css?v=1.3.1" />
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/12.17.1/firebase-app-compat.js"></script>
@@ -48,7 +48,7 @@
         </svg>
         <h1>F1–F2 Classroom</h1></a
       >
-      <span class="tag">B-1 v1.3.0</span><span class="spacer"></span>
+      <span class="tag">B-1 v1.3.1</span><span class="spacer"></span>
       <span id="syncStat" class="syncstat" role="status"></span>
       <a href="./" id="homeLink" class="hidden">授業一覧</a>
     </header>
@@ -114,9 +114,18 @@
         <div id="warning" role="alert"></div>
         <div class="teacher-workspace">
           <section class="teacher-primary">
-            <section class="card chart-card">
+            <section class="card chart-card" id="teacherChart">
               <div class="plotTools row">
                 <h2>F1–F2 母音空間</h2>
+                <div id="speakerControls" role="group" aria-label="話者の切り替え">
+                  <select id="speakerSelect" aria-label="話者を選ぶ" disabled>
+                    <option value="">話者を選ぶ</option>
+                  </select>
+                  <button id="prevSpeaker" aria-label="前の話者" title="前の話者" hidden>← <span>前</span></button>
+                  <button id="nextSpeaker" aria-label="次の話者" title="次の話者" hidden><span>次</span> →</button>
+                  <button id="allSpeakers" class="link" hidden>全員に戻る</button>
+                  <span id="speakerAnnouncement" class="sr-only" role="status" data-i18n-skip></span>
+                </div>
                 <div class="spacer"></div>
                 <label class="check" id="modelSwitch"
                   ><input type="checkbox" checked id="showModel" />◇ モデル値</label
@@ -130,12 +139,12 @@
                   </select></label
                 >
                 <button id="fullscreenBtn" class="small">全画面</button>
+                <button id="fullscreenExitBtn" class="small">全画面を終了</button>
               </div>
               <div class="body">
                 <div id="hostLegend" class="legend"></div>
                 <div class="chart-shell" id="teacherChartShell">
-                  <canvas id="teacherCanvas" aria-label="F1–F2 母音空間"></canvas
-                  ><button id="fullscreenExitBtn" class="small fullscreen-exit">全画面を終了</button>
+                  <canvas id="teacherCanvas" aria-label="F1–F2 母音空間" aria-describedby="speakerAnnouncement"></canvas>
                 </div>
                 <div
                   id="chartResizer"
@@ -230,7 +239,8 @@
             <section class="card">
               <h2>表示</h2>
               <div class="body display-grid">
-                <label><span class="label">★で強調するID</span><input type="text" id="highlightId" /></label>
+                <label><span class="label">強調するID</span><input type="text" id="highlightId" autocomplete="off" aria-describedby="highlightHint" />
+                  <span id="highlightHint" class="muted" role="status"></span></label>
                 <div>
                   <div class="label">グラフスタイル</div>
                   <select id="graphStyle">
@@ -1011,6 +1021,7 @@
         role="dialog"
         aria-modal="true"
         aria-labelledby="inputStatusTitle"
+        aria-describedby="speakerRowHint"
       >
         <div class="modal-card">
           <div class="dialog-head">
@@ -1020,6 +1031,7 @@
             ><button id="closeStatusDialogBtn" class="small">閉じる</button>
           </div>
           <div class="dialog-body">
+            <p class="status-hint" id="speakerRowHint">話者の行を選ぶと、その人の測定点をグラフで強調します。</p>
             <table class="status-table">
               <thead>
                 <tr>
@@ -1094,12 +1106,12 @@
       <div id="pointTooltip" class="point-tooltip hidden" role="status" aria-live="polite"></div>
     </main>
 
-    <footer>esaKITs — Enhanced Smart AI Kits<span class="mobileVersion"> · B-1 v1.3.0</span></footer>
-    <script src="firebase-config.js?v=1.3.0"></script>
-    <script src="firebase-backend.js?v=1.3.0"></script>
-    <script src="analysis.js?v=1.3.0"></script>
-    <script src="items.js?v=1.3.0"></script>
-    <script src="i18n.js?v=1.3.0"></script>
-    <script src="classroom.js?v=1.3.0"></script>
+    <footer>esaKITs — Enhanced Smart AI Kits<span class="mobileVersion"> · B-1 v1.3.1</span></footer>
+    <script src="firebase-config.js?v=1.3.1"></script>
+    <script src="firebase-backend.js?v=1.3.1"></script>
+    <script src="analysis.js?v=1.3.1"></script>
+    <script src="items.js?v=1.3.1"></script>
+    <script src="i18n.js?v=1.3.1"></script>
+    <script src="classroom.js?v=1.3.1"></script>
   </body>
 </html>
