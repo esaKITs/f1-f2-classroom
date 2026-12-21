@@ -286,6 +286,45 @@
     translations: TRANSLATIONS,
   };
 })({
+  模擬データ: 'Sample',
+  母音空間: 'vowel space',
+  強調を解除: 'Clear focus',
+  男女比較: 'Compare',
+  'IDか「参加者」から話者を選べます。': 'Choose a speaker by ID or from Participants.',
+  '男女比較では、男性平均を●、女性平均を▲で示します。95%分布楕円は男性が実線、女性が破線です。':
+    '● Male mean, ▲ female mean. Solid and dashed lines show the male and female 95% distribution ellipses.',
+  デモを試す: 'Try the demo',
+  '108人の模擬データで、一人の母音とクラスの分布を見比べられます。':
+    'Compare one speaker’s vowels with the class using 108 simulated participants.',
+  音声の提出を受け付ける: 'Allow optional audio submissions',
+  '学生は測定値だけでも送信できます。音声は「参加者」で確認できます。受付をオフにしても、提出済みの音声は残ります。':
+    'Students can submit measurements alone. Open Participants to review audio. Turning this off keeps recordings already submitted.',
+  '音声を添付（任意）': 'Attach audio (optional)',
+  添付を外す: 'Remove attachment',
+  送信前に試聴: 'Preview before sending',
+  '1人1ファイル、2 MBまで（WAV・M4A・MP3）。音声は送信後、教師だけが再生・保存できます。教師が削除するか、新しい音声を送るまで残ります。':
+    'One file per person, up to 2 MB (WAV, M4A or MP3). Only the host can play or download your recording. It stays until the host deletes it or you replace it.',
+  音声: 'Audio',
+  提出された音声: 'Submitted audio',
+  音声を保存: 'Download audio',
+  音声を削除: 'Delete audio',
+  音声をすべて削除: 'Delete all audio',
+  '音声の受付は終了しました。測定値だけを送信できます。':
+    'Audio submissions have closed. You can still submit measurements alone.',
+  '再生できるWAV・M4A・MP3の音声を選んでください。': 'Select a WAV, M4A or MP3 audio file.',
+  '音声は2 MB以内にしてください。': 'Choose an audio file no larger than 2 MB.',
+  'この端末では再生できません。': 'This device cannot play the recording.',
+  '音声が更新または削除されました。参加者の一覧を確認してください。':
+    'The recording has changed or was deleted. Check Participants.',
+  'この音声を削除しますか？ 元に戻せません。測定値は残ります。':
+    'Delete this recording permanently? Measurements will be kept.',
+  'すべての音声を削除して受付をオフにしますか？ 元に戻せません。測定値は残ります。':
+    'Permanently delete all recordings and turn off audio submissions? Measurements will be kept.',
+  '音声を削除しました。測定値は残っています。': 'Audio deleted. Measurements were kept.',
+  '音声受付が終了したため、添付を外しました。測定値は送信できます。':
+    'Audio submissions have closed. The file was detached. You can still send your measurements.',
+  '音声を読み込んでいます…': 'Loading audio…',
+  '測定値と音声を送信しました。': 'Measurements and audio submitted.',
   母音空間をクラスで共有: 'Share the vowel space with your class',
   未接続: 'Disconnected',
   更新: 'Refresh',
@@ -704,11 +743,11 @@
   'QRコードを表示できません。参加者URLを共有してください。':
     'The QR code is unavailable. Share the participant URL.',
   '← ホスト画面に戻る': '← Back to host view',
-  '◇ モデル値': '◇ Model values',
+  '★ モデル値': '★ Model values',
   '● 男性平均（実線）　▲ 女性平均（破線）　95%分布楕円は各群5人以上で表示します。':
     '● Male mean (solid)　▲ Female mean (dashed). A 95% distribution ellipse requires at least five people per group.',
-  '★ 自分　薄い記号は個々の測定値、大きな記号はクラス平均です。':
-    '★ Your values. Faint marks show individual measurements. Large marks show class means.',
+  '二重の縁が自分の測定値です。薄い記号は一人ひとりの測定値、大きな記号はクラス平均です。':
+    'Double outlines show your values. Faint marks show individual measurements. Large marks show class means.',
   '✓ 入力済み': '✓ Complete',
   'このセットを削除しますか？': 'Delete this saved set?',
   'このブラウザーの履歴から削除しますか？ 授業と提出データは残ります。再度開くにはホストURLか再開用キーが必要です。':

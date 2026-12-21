@@ -1,5 +1,9 @@
-/* esaKITs — F1–F2 Classroom, v1.3.1. Apache License 2.0. */
+/* esaKITs — F1–F2 Classroom, v1.4.0. Apache License 2.0. */
 const errors = {
+  audioClosed: '音声の受付は終了しました。測定値だけを送信できます。',
+  audioFile: '再生できるWAV・M4A・MP3の音声を選んでください。',
+  audioSize: '音声は2 MB以内にしてください。',
+  audioMissing: '音声が更新または削除されました。参加者の一覧を確認してください。',
   code: '授業コードを確認してください。',
   missing: '授業が見つかりません。授業コードを確認してください。',
   host: 'このホストURLまたは再開用キーは無効です。最新のものを使用してください。',
@@ -143,6 +147,8 @@ function historyList(refresh = false) {
   }
 }
 function home() {
+  clearDraft();
+  $('recordingDialog').close();
   clearSpeakerSelection();
   role = 'home';
   currentSession = '';
@@ -248,7 +254,8 @@ function renderSession() {
   } else {
     $('studentSessionName').textContent = snapshot.sessionName;
     pill($('studentState'), active);
-    $('submitBtn').disabled = !active;
+    syncAttachment(active && raw.meta.audioInbox);
+    $('submitBtn').disabled = !active || sending;
     if (!active) showError('studentStatus', Error('closed'));
     else if ($('studentStatus').dataset.closed === 'yes') setStatus('studentStatus', '');
     $('studentStatus').dataset.closed = active ? 'no' : 'yes';
@@ -266,6 +273,7 @@ function queueRoster() {
       if (rev !== refreshGeneration || sid !== currentSession) return;
       raw.roster = roster;
       assemble();
+      updateEndButton();
       renderAll();
     } catch (e) {
       if (e.message === 'host' && !rotating) invalidate();
@@ -315,6 +323,15 @@ async function enter(data, teacher) {
         }
       }
       if (JSON.stringify(raw[field]) === JSON.stringify(val)) return;
+      if (teacher && field === 'meta') {
+        if (val.audioInbox) raw.hasAudioInbox = true;
+        if (raw.meta.audioChange !== val.audioChange) {
+          raw.hasAudioInbox = !val.audioCleared;
+          queueRoster();
+        }
+      }
+      if (teacher && field === 'meta' && raw.meta.audioInbox !== val.audioInbox)
+        $('allowAudio').checked = !!val.audioInbox;
       raw[field] = val;
       if (teacher && field === 'points') queueRoster();
       renderSession();
@@ -389,6 +406,8 @@ function syncSettingsIfSession() {
 }
 function updateEndButton() {
   const active = raw.meta.active;
+  $('clearAudio').hidden =
+    !raw.meta.audioInbox && !raw.hasAudioInbox && !Object.values(raw.roster || {}).some((p) => p?.audio);
   $('endClass').textContent = active ? '授業を終了' : '送信受付を再開';
   $('endClass').className = active ? 'danger' : 'primary';
   $('endNote').textContent = active
@@ -440,6 +459,7 @@ function bindHost() {
   $('classSettings').onclick = () => {
     $('rename').value = raw.meta.sessionName;
     $('shareModels').checked = !!settings.shareModels;
+    $('allowAudio').checked = !!raw.meta.audioInbox;
     setStatus('classError', '');
     $('settingsDialog').showModal();
   };
@@ -447,7 +467,11 @@ function bindHost() {
     task(e.currentTarget, 'classError', async () => {
       const name = $('rename').value.trim();
       if (!name) throw Error('name');
-      await change({ name, settings: { ...settings, shareModels: $('shareModels').checked } });
+      await change({
+        name,
+        audioEnabled: $('allowAudio').checked,
+        settings: { ...settings, shareModels: $('shareModels').checked },
+      });
       $('settingsDialog').close();
     });
   $('saveSettingsBtn').onclick = (e) =>
@@ -494,6 +518,13 @@ function bindHost() {
       }
     };
   }
+  $('recordingDialog').addEventListener('close', closeRecording);
+  $('clearAudio').onclick = (e) =>
+    task(e.currentTarget, 'manageFeedback', async () => {
+      if (!confirm('すべての音声を削除して受付をオフにしますか？ 元に戻せません。測定値は残ります。')) return;
+      await db.clearRecordings(currentSession, hostGrant.token);
+      setStatus('manageFeedback', '音声を削除しました。測定値は残っています。', 'success');
+    });
   $('rotate').onclick = (e) =>
     task(e.currentTarget, 'manageFeedback', async () => {
       if (
@@ -534,6 +565,121 @@ function bindHost() {
       if (!$('key').value.trim()) throw Error('host');
       await enter(await db.recover(cleaned($('code').value), $('key').value), true);
     });
+}
+
+// One recording of the word list per submitting browser. The source filename
+// stays on this device. Recheck the container on receipt before creating a Blob.
+const maxAudioBytes = 2 * 1024 * 1024;
+let sending = false,
+  draftInbox = '',
+  playerGeneration = 0;
+function audioFormat(bytes) {
+  const magic = String.fromCharCode(...bytes.subarray(0, 16));
+  if (magic.startsWith('RIFF') && magic.slice(8, 12) === 'WAVE') return ['audio/wav', 'wav'];
+  if (magic.slice(4, 8) === 'ftyp' && /^(M4A |mp4[12]|isom)/.test(magic.slice(8))) return ['audio/mp4', 'm4a'];
+  if (magic.startsWith('ID3') || (bytes[0] === 255 && (bytes[1] & 0xe6) === 0xe2)) return ['audio/mpeg', 'mp3'];
+  throw Error('audioFile');
+}
+function releasePlayer(player) {
+  player.onerror = null;
+  if (!player.hasAttribute('src')) return;
+  player.pause();
+  URL.revokeObjectURL(player.src);
+  player.removeAttribute('src');
+  player.load();
+}
+function clearDraft() {
+  releasePlayer($('audioPreview'));
+  $('audioFile').value = '';
+  $('audioName').textContent = '';
+  $('audioDraft').hidden = true;
+  $('attachAudio').hidden = false;
+  setStatus('audioError', '');
+}
+function syncAttachment(inbox) {
+  if (draftInbox !== inbox) {
+    if (raw.meta?.active && $('audioFile').files.length)
+      setStatus('studentStatus', '音声受付が終了したため、添付を外しました。測定値は送信できます。', 'warning');
+    clearDraft();
+  }
+  draftInbox = inbox;
+  $('attachment').hidden = !inbox;
+}
+async function checkRecording(file) {
+  if (file.size > maxAudioBytes) throw Error('audioSize');
+  const [, extension] = audioFormat(new Uint8Array(await file.slice(0, 16).arrayBuffer()));
+  if (!file.name.toLowerCase().endsWith('.' + extension)) throw Error('audioFile');
+}
+async function previewRecording() {
+  const file = $('audioFile').files[0];
+  if (!file || !draftInbox || sending) return clearDraft();
+  setStatus('audioError', '');
+  setStatus('studentStatus', '');
+  try {
+    await checkRecording(file);
+    if (file !== $('audioFile').files[0]) return;
+    $('audioName').textContent = file.name;
+    $('audioDraft').hidden = false;
+    $('attachAudio').hidden = true;
+    $('audioPreview').onerror = () => setStatus('audioError', 'この端末では再生できません。', 'warning');
+    $('audioPreview').src = URL.createObjectURL(file);
+  } catch (e) {
+    if (file !== $('audioFile').files[0]) return;
+    clearDraft();
+    showError('audioError', e);
+  }
+}
+async function encodeRecording(file) {
+  await checkRecording(file);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(text);
+}
+function closeRecording() {
+  playerGeneration++;
+  releasePlayer($('recordingPlayer'));
+  $('recordingPlayer').hidden = true;
+  $('downloadAudio').hidden = true;
+  $('downloadAudio').removeAttribute('href');
+  $('deleteAudio').onclick = null;
+  $('recordingOwner').textContent = '';
+}
+async function openRecording(row) {
+  if (role !== 'teacher' || !hostGrant) return;
+  const info = raw.roster?.[row.key]?.audio;
+  if (!info) return;
+  const generation = ++playerGeneration;
+  const visible = () => generation === playerGeneration && $('recordingDialog').open;
+  const original = String(info.participantId || row.id);
+  $('recordingOwner').textContent = 'ID ' + (original === row.id ? row.label : original);
+  $('deleteAudio').onclick = (e) =>
+    task(e.currentTarget, 'recordingStatus', async () => {
+      if (!confirm('この音声を削除しますか？ 元に戻せません。測定値は残ります。')) return;
+      await db.recording(currentSession, hostGrant.token, row.key, info.revision);
+      if (visible()) $('recordingDialog').close();
+    });
+  setStatus('recordingStatus', '音声を読み込んでいます…');
+  $('recordingDialog').showModal();
+  try {
+    const voice = await db.recording(currentSession, hostGrant.token, row.key);
+    if (!visible()) return;
+    if (!voice || info.revision !== voice.revision) throw Error('audioMissing');
+    if (typeof voice.bytes !== 'string' || voice.bytes.length > Math.ceil(maxAudioBytes / 3) * 4)
+      throw Error('audioFile');
+    const bytes = Uint8Array.from(atob(voice.bytes), (c) => c.charCodeAt(0));
+    const [type, ext] = audioFormat(bytes);
+    const url = URL.createObjectURL(new Blob([bytes], { type }));
+    $('recordingPlayer').hidden = $('downloadAudio').hidden = false;
+    $('recordingPlayer').onerror = () => setStatus('recordingStatus', 'この端末では再生できません。', 'warning');
+    $('recordingPlayer').src = $('downloadAudio').href = url;
+    $('downloadAudio').download = 'F1-F2-' + original.replace(/[^a-z0-9_-]/gi, '_').slice(0, 24) + '.' + ext;
+    setStatus('recordingStatus', '');
+  } catch (e) {
+    if (!visible()) return;
+    if (e.message === 'host') return invalidate();
+    showError('recordingStatus', e);
+  }
 }
 
 const inputRows = new Map();
@@ -620,36 +766,135 @@ async function submitStudent() {
   }
   if (!records.length) throw Error('values');
   setStatus('studentStatus', '送信中…', 'info');
-  await db.submit(currentSession, id, $('studentSex').value, records);
-  setStatus('studentStatus', records.length + '件を送信しました。', 'success');
-  markSyncSuccess();
+  sending = true;
+  const file = $('audioFile').files[0],
+    inbox = raw.meta.audioInbox;
+  $('attachAudio').disabled = $('detachAudio').disabled = true;
+  try {
+    const audio = file ? { inbox, bytes: await encodeRecording(file) } : null;
+    if (file && (file !== $('audioFile').files[0] || !inbox || inbox !== raw.meta.audioInbox))
+      throw Error('audioClosed');
+    await db.submit(currentSession, id, $('studentSex').value, records, audio);
+    clearDraft();
+    setStatus(
+      'studentStatus',
+      audio ? '測定値と音声を送信しました。' : records.length + '件を送信しました。',
+      'success'
+    );
+    markSyncSuccess();
+  } finally {
+    sending = false;
+    $('attachAudio').disabled = $('detachAudio').disabled = false;
+  }
 }
 const sexGroups = [
   { sex: 'male', name: '男性平均', symbol: '●', shape: 'circle', dash: 'solid' },
   { sex: 'female', name: '女性平均', symbol: '▲', shape: 'triangle', dash: 'dashed' },
 ];
+function teacherGroups(data) {
+  const view = $('sexFilter').value;
+  if (view === 'all' || (!demoMode && view !== 'both')) return { showPoints: settings.showPoints };
+  const compare = sexGroups
+    .filter((g) => view === 'both' || view === g.sex)
+    .map((g) => {
+      const rows = data.filter((p) => p.sex === g.sex);
+      return { ...g, n: new Set(rows.map((p) => p.speakerKey)).size, byItem: groupByKey(rows) };
+    });
+  return { compare, aggregateData: [], showPoints: compare.length === 1 && settings.showPoints };
+}
+
 function drawGroups(c, groups, X, Y, hits) {
+  const means = [];
+  const narrow = c.canvas?.clientWidth < 540;
+  const radius = narrow ? 3.8 : 5;
   for (const g of groups) {
     for (const [key, arr] of Object.entries(g.byItem)) {
-      const color = getColor(key);
-      drawEllipse(c, arr, X, Y, color, 'distribution', { lineStyle: g.dash, lineWidth: 2, fillAlpha: 0.065 });
-      const mu = mean(arr),
-        x = X(mu.f2),
-        y = Y(mu.f1);
-      drawMarker(c, x, y, g.shape, color, 1, 6);
-      c.save();
-      markerPath(c, x, y, g.shape, 6);
-      c.strokeStyle = '#162e40';
-      c.lineWidth = 1;
-      c.stroke();
-      c.restore();
-      hits.push({
+      drawEllipse(c, arr, X, Y, getColor(key), 'distribution', {
+        lineStyle: g.dash,
+        lineWidth: narrow ? 1.6 : 2,
+        fillAlpha: 0.055,
+      });
+      const mu = mean(arr);
+      means.push({
         kind: 'group',
         name: g.name,
-        row: { vowelKey: key, f1: mu.f1, f2: mu.f2, n: arr.length },
-        x,
-        y,
+        shape: g.shape,
+        row: { vowelKey: key, ...mu, n: arr.length },
+        x: X(mu.f2),
+        y: Y(mu.f1),
       });
+    }
+  }
+  // Use the same scale for all groups. Draw means on top of every ellipse.
+  for (const m of means) {
+    drawMarker(c, m.x, m.y, m.shape, getColor(m.row.vowelKey), 1, radius);
+    c.save();
+    markerPath(c, m.x, m.y, m.shape, radius);
+    c.strokeStyle = '#17334a';
+    c.lineWidth = 1;
+    c.stroke();
+    c.restore();
+    hits.push(m);
+  }
+  // One phoneme label per pair keeps the plot legible on narrow screens.
+  return settings.selectedVowels.flatMap((key) => {
+    const pair = means.filter((m) => m.row.vowelKey === key);
+    if (!pair.length) return [];
+    const center = (axis) => pair.reduce((sum, p) => sum + p[axis], 0) / pair.length;
+    return [
+      { x: center('x'), y: center('y'), paired: pair.length > 1, color: getColor(key), text: VOWELS[key].label },
+    ];
+  });
+}
+
+function renderGroupSummary(groups, data) {
+  const en = F1F2_I18N.language === 'en';
+  const key = $('groupKey');
+  key.hidden = !demoMode && !groups;
+  const paired = $('pairedSummary');
+  const compare = groups?.length === 2;
+  const groupName = (g) => g.symbol + ' ' + F1F2_I18N.t(g.name);
+  const entries = groups || [{ n: new Set(data.map((p) => p.speakerKey)).size }];
+  key.replaceChildren(
+    ...entries.map((g) => {
+      const el = document.createElement('span');
+      if (g.dash) el.className = g.dash;
+      const title = g.name ? groupName(g) : en ? 'Class mean' : '全体平均';
+      el.textContent = title + '  n=' + g.n;
+      return el;
+    })
+  );
+  $('summaryBody').closest('table').hidden = compare;
+  paired.hidden = !compare;
+  if (!compare) {
+    buildSummary();
+    return;
+  }
+  paired.replaceChildren();
+  function heading(row, text, scope = 'col') {
+    const cell = document.createElement('th');
+    cell.textContent = text;
+    cell.scope = scope;
+    row.appendChild(cell);
+    return cell;
+  }
+  const header = paired.createTHead().insertRow();
+  heading(header, en ? 'Vowel' : '母音');
+  for (const g of groups) {
+    const h = heading(header, groupName(g));
+    const unit = document.createElement('small');
+    unit.textContent = 'F1 / F2 (Hz)';
+    h.appendChild(unit);
+  }
+  const body = paired.createTBody();
+  for (const k of settings.selectedVowels) {
+    const row = body.insertRow();
+    heading(row, VOWELS[k].full, 'row');
+    for (const g of groups) {
+      const m = mean(g.byItem[k] || []);
+      const cell = row.insertCell();
+      cell.textContent = m ? Math.round(m.f1) + ' / ' + Math.round(m.f2) : '—';
+      if (!demoMode && m) cell.append(document.createElement('br'), 'n=' + g.byItem[k].length);
     }
   }
 }
@@ -674,7 +919,8 @@ function renderStudent() {
       showMean: true,
       aggregateData: official,
     });
-    $('studentNote').textContent = '★ 自分　薄い記号は個々の測定値、大きな記号はクラス平均です。';
+    $('studentNote').textContent =
+      '二重の縁が自分の測定値です。薄い記号は一人ひとりの測定値、大きな記号はクラス平均です。';
   } else {
     const groups = sexGroups
       .filter((g) => studentGroup === 'both' || studentGroup === g.sex)
@@ -703,11 +949,18 @@ function renderStudent() {
   }
   if (settings.shareModels && settings.measurementItems.some((i) => i.modelF1 && i.modelF2)) {
     const label = document.createElement('span');
-    label.textContent = '◇ モデル値';
+    label.textContent = '★ モデル値';
     $('studentLegend').append(label);
   }
 }
 function bindStudents() {
+  $('attachAudio').onclick = () => $('audioFile').click();
+  $('audioFile').onchange = previewRecording;
+  $('detachAudio').onclick = () => {
+    clearDraft();
+    setStatus('studentStatus', '');
+    $('attachAudio').focus();
+  };
   $('joinForm').onsubmit = (e) => {
     e.preventDefault();
     task($('studentJoinBtn'), 'globalStatus', async () => {
@@ -726,7 +979,211 @@ function bindStudents() {
     };
   }
 }
+// The demo uses the chart and speaker controls, never a host grant, a history
+// entry or a database subscription. Session links always take priority.
+const demoMode = qparams().get('demo') === '1' && !qparams().has('session') && !qparams().has('role');
+function startDemo() {
+  // Synthetic examples for interaction only. F1 and F2 in Hz.
+  // Each row ends with an illustrative model [F1, F2], separate from the two
+  // group centers and spreads. Models never enter the participant records.
+  const vowels = [
+    ['iː', 'sheep', [300, 2380], [354, 2760], 33, 105, [250, 2540]],
+    ['ɪ', 'ship', [418, 1960], [496, 2320], 42, 120, [398, 2200]],
+    ['ɛ', 'bed', [563, 1675], [659, 1990], 46, 115, [575, 1930]],
+    ['æ', 'bad', [762, 1530], [846, 1780], 53, 113, [775, 1930]],
+    ['ʌ', 'cup', [613, 1160], [692, 1370], 50, 99, [605, 1420]],
+    ['uː', 'food', [325, 970], [392, 1280], 40, 116, [293, 1320]],
+  ];
+  const examples = [
+    [
+      [297, 2725],
+      [483, 2110],
+      [695, 2170],
+      [857, 1600],
+      [650, 1235],
+      [430, 926],
+    ],
+    [
+      [374, 2430],
+      [430, 2200],
+      [592, 1790],
+      [731, 1705],
+      [640, 1040],
+      [339, 1175],
+    ],
+    [
+      [388, 2530],
+      [500, 2340],
+      [575, 2070],
+      [774, 1860],
+      [752, 1340],
+      [327, 896],
+    ],
+  ];
+  const items = vowels.map((vowel, order) => {
+    const [sound, word] = vowel;
+    const [modelF1, modelF2] = vowel.at(-1);
+    return {
+      itemId: 'sample' + order,
+      language: 'en',
+      order,
+      phoneme: '/' + sound + '/',
+      exampleWord: word,
+      modelF1,
+      modelF2,
+    };
+  });
+  const count = 108;
+  let seed = 32201;
+  function random() {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  }
+  const deviation = () => (random() + random() + random() + random() + random() + random() - 3) * 1.4;
+  const data = [];
+  for (let person = 1; person <= count; person++) {
+    const sex = person % 2 ? 'female' : 'male';
+    for (const [i, [, , male, female, f1Range, f2Range]] of vowels.entries()) {
+      const [f1Center, f2Center] = sex === 'male' ? male : female;
+      const [f1, f2] = examples[person - 1]?.[i] || [
+        Math.max(219, Math.min(976, Math.round(f1Center + f1Range * deviation()))),
+        Math.max(562, Math.min(3180, Math.round(f2Center + f2Range * deviation()))),
+      ];
+      data.push({
+        participantId: String(person),
+        speakerKey: 'sample-person-' + person,
+        itemId: items[i].itemId,
+        vowelKey: items[i].itemId,
+        exampleWord: items[i].exampleWord,
+        vowel: items[i].phoneme,
+        language: 'en',
+        sex,
+        f1,
+        f2,
+        timestamp: '',
+      });
+    }
+  }
+  document.body.classList.add('demo');
+  show('teacherView', true);
+  show('homeLink', true);
+  $('homeLink').textContent = 'トップに戻る';
+  $('statusPill').textContent = '模擬データ';
+  $('sexFilter').value = 'both';
+  $('sexFilter').closest('label').hidden = true;
+  for (const id of ['instructions', 'groupViews', 'viewNote']) $(id).hidden = false;
+  for (const id of ['teacherPlotNote', 'chartResizer', 'openStudentBtn']) $(id).hidden = true;
+  document.querySelector('.classbar nav').hidden = true;
+  currentSession = 'local-sample';
+  role = 'teacher';
+  settings = pack({ ...deepClone(DEFAULT_SETTINGS), showLegend: false, f1Max: 1000, f2Max: 3200 }, items);
+  installItems(settings);
+  snapshot = {
+    data,
+    sessionName: 'English Phonetics',
+    participantCount: count,
+    dataPointCount: data.length,
+    settings,
+  };
+  bindEvents();
+  applySettingsToUI();
+  $('showModel').addEventListener('change', () => {
+    hidePointTooltip();
+    renderAll();
+  });
+  // Keep the same person when returning from a filter that excludes them.
+  // A deliberate change of focus always supersedes that temporary selection.
+  let suspended = '';
+  const controls = $('groupViews').querySelectorAll('button');
+  for (const button of controls) {
+    button.addEventListener('click', () => {
+      const view = button.dataset.view;
+      const selected = focusedSpeakerKey || suspended;
+      const row = selected && data.find((r) => r.speakerKey === selected);
+      const included = row && (view === 'all' || view === 'both' || row.sex === view);
+      suspended = row && !included ? selected : '';
+      for (const control of controls) control.setAttribute('aria-pressed', String(control === button));
+      $('sexFilter').value = view;
+      selectSpeaker(included ? { key: selected, id: row.participantId } : null);
+      updateDemoText();
+    });
+  }
+  // Some embedded browsers and phones cannot grant native fullscreen.
+  // Keep the controls in the chart when using the available viewport.
+  const chart = $('teacherChart');
+  function expandInPage(open) {
+    chart.classList.toggle('expanded', open);
+    document.body.classList.toggle('chartOnly', open);
+    const outside = document.querySelectorAll('header, .classbar, footer, #teacherChart + section');
+    for (const element of outside) element.inert = open;
+    (open ? $('fullscreenExitBtn') : $('fullscreenBtn')).focus({ preventScroll: true });
+    hidePointTooltip();
+    renderAll();
+  }
+  $('fullscreenBtn').addEventListener(
+    'click',
+    async (event) => {
+      event.stopImmediatePropagation();
+      if (chart.requestFullscreen && document.fullscreenEnabled) {
+        try {
+          await chart.requestFullscreen();
+          return;
+        } catch (_) {
+          // A denied request can still use the same-page chart layout.
+        }
+      }
+      expandInPage(true);
+    },
+    true
+  );
+  $('fullscreenExitBtn').addEventListener(
+    'click',
+    (event) => {
+      if (!chart.classList.contains('expanded')) return;
+      event.stopImmediatePropagation();
+      expandInPage(false);
+    },
+    true
+  );
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && chart.classList.contains('expanded')) expandInPage(false);
+  });
+  function updateDemoText() {
+    const en = F1F2_I18N.language === 'en';
+    const focused = !!focusedSpeakerKey;
+    if (focused) suspended = '';
+    const row = speakerChoices.find((entry) => entry.key === focusedSpeakerKey);
+    const label = row?.id || '';
+    const comparison = $('sexFilter').value === 'both';
+    const focusHint = focused
+      ? en
+        ? 'Double outlines show speaker ' + label + '. '
+        : '二重の縁が' + label + '番さんです。'
+      : '';
+    const key = comparison
+      ? en
+        ? '95% distribution ellipses are solid for men and dashed for women.'
+        : '95%分布楕円は男性が実線、女性が破線です。'
+      : en
+        ? 'Small points are individual measurements. Ellipses show the 95% distribution.'
+        : '小さい点は一人ひとりの測定値、楕円は95%分布楕円です。';
+    $('viewNote').textContent = focusHint + key;
+  }
+  window.addEventListener('f1f2languagechange', updateDemoText);
+  window.addEventListener('resize', renderAll);
+  new MutationObserver(updateDemoText).observe($('speakerAnnouncement'), { childList: true });
+  // Align the chart with the viewport after a change in toolbar height or orientation.
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(() => requestAnimationFrame(renderAll));
+    observer.observe($('teacherChartShell'));
+  }
+  // Open with a speaker in focus so the control is immediately useful.
+  renderAll();
+  selectSpeaker(speakerChoices[0]);
+  updateDemoText();
+}
 async function start() {
+  if (demoMode) return startDemo();
   const search = qparams(),
     sid = cleaned(search.get('session')),
     student = search.get('role') === 'student';

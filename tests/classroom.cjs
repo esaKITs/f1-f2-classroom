@@ -232,7 +232,7 @@ async function testSpeakerFocus(t, tablet, s) {
 async function run(b) {
   let t = await page(b);
   await t.goto(site);
-  assert.equal(await t.title(), 'F1–F2 Classroom v1.3.1');
+  assert.equal(await t.title(), 'F1–F2 Classroom v1.4.0');
   assert(await t.isVisible('#home'));
   assert(!(await t.isVisible('#teacherView')));
   assert.equal(await t.evaluate(() => B1_FIREBASE_CONFIG.projectId), 'demo-classroom');
@@ -486,6 +486,26 @@ async function run(b) {
     () => snapshot.participantCount === 10 && snapshot.data.every((d) => d.participantId)
   );
   await testSpeakerFocus(t, tablet, s);
+  await t.selectOption('#sexFilter', 'both');
+  await t.selectOption('#speakerSelect', { label: 'ID 1' });
+  assert.deepEqual(
+    await t.evaluate(() => {
+      const h = pointHitMaps.get($('teacherCanvas'));
+      const svg = buildSvgString();
+      return [
+        h.filter((x) => x.focused).length,
+        h.filter((x) => x.kind === 'group').length,
+        h.filter((x) => x.kind === 'model').length,
+        document.querySelectorAll('#pairedSummary tbody tr').length,
+        svg.includes('<path') && !svg.includes('NaN'),
+      ];
+    }),
+    [4, 8, 1, 4, true]
+  );
+  await assertView(t, 'host-compare');
+  await translation(t, 'host-compare');
+  await t.click('#allSpeakers');
+  console.log('Host comparison, group means, focus, model, summary and SVG');
   await t.selectOption('#sexFilter', 'female');
   assert.equal(await t.evaluate(() => filteredData().length), 20);
   await t.selectOption('#sexFilter', 'all');

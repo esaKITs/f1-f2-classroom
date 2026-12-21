@@ -444,7 +444,8 @@ function bindEvents() {
     if (e.target === $('inputStatusDialog')) closeInputStatus();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !$('inputStatusDialog').classList.contains('hidden')) closeInputStatus();
+    if (e.key === 'Escape' && !$('recordingDialog').open && !$('inputStatusDialog').classList.contains('hidden'))
+      closeInputStatus();
   });
   bindTitleDragging();
 }
@@ -1323,7 +1324,7 @@ function copyPlainText(text, msg) {
 }
 function exportChartOpts(background, pixelRatio) {
   return {
-    showPoints: settings.showPoints,
+    ...teacherGroups(filteredData()),
     showMean: settings.showMean,
     ellipseMode: settings.ellipseMode,
     showReference: $('showReference').checked,
@@ -1548,7 +1549,8 @@ function filteredData() {
   let d = (snapshot.data || []).filter((x) => settings.selectedVowels.includes(x.vowelKey));
   if (role === 'teacher') {
     const sf = $('sexFilter').value;
-    if (sf !== 'all') d = d.filter((x) => x.sex === sf);
+    if (sf === 'both') d = d.filter((x) => x.sex === 'male' || x.sex === 'female');
+    else if (sf !== 'all') d = d.filter((x) => x.sex === sf);
   }
   return d;
 }
@@ -1580,6 +1582,11 @@ function updateEllipseHelp() {
   const n = $('teacherPlotNote');
   if (n) {
     n.replaceChildren();
+    if ($('sexFilter').value === 'both') {
+      n.textContent =
+        '男女比較では、男性平均を●、女性平均を▲で示します。95%分布楕円は男性が実線、女性が破線です。';
+      return;
+    }
     for (const text of [
       focusedSpeakerKey
         ? '輪郭を二重にした記号が選択中の話者です。平均と楕円は表示対象全体のものです。'
@@ -1613,8 +1620,9 @@ function renderTeacher() {
   $('dataPointCount').textContent = snapshot.dataPointCount || 0;
   $('visibleDataCount').textContent = fd.length;
   $('topStat').textContent = currentSession ? snapshot.sessionName || '' : '';
+  const view = teacherGroups(fd);
   drawChart($('teacherCanvas'), fd, focusedSpeakerKey, {
-    showPoints: settings.showPoints,
+    ...view,
     showMean: settings.showMean,
     ellipseMode: settings.ellipseMode,
     showReference: $('showReference').checked,
@@ -1623,7 +1631,7 @@ function renderTeacher() {
     legendPosition: settings.legendPosition,
     plotTitle: settings.plotTitle,
   });
-  buildSummary();
+  renderGroupSummary(view.compare, fd);
 }
 function getColor(key) {
   const v = VOWELS[key] || { language: key.startsWith('ja:') ? 'ja' : 'en' };
@@ -1742,7 +1750,9 @@ function drawChart(canvas, data, highlightId, opts) {
       c.globalAlpha = tickAlpha;
       c.textAlign = 'center';
       c.textBaseline = 'bottom';
-      c.fillText(String(v), x, T - 8);
+      // At phone widths a partial end interval can crowd the next F2 label.
+      const gap = c.measureText(String(v)).width + 9;
+      if (v === f2Min || v === f2Max || Math.min(x - L, R - x) >= gap) c.fillText(String(v), x, T - 8);
     });
   niceTicks(f1Min, f1Max, f1TickStep).forEach((v) => {
     const y = Y(v);
@@ -1833,15 +1843,6 @@ function drawChart(canvas, data, highlightId, opts) {
     }
   });
   pointHitMaps.set(canvas, hoverHits);
-  if (opts.compare) {
-    drawGroups(c, opts.compare, X, Y, hoverHits);
-    drawModels(c, X, Y, L, R, T, B, hoverHits);
-    const labels = hoverHits
-      .filter((h) => h.kind === 'group')
-      .map((h) => ({ ...h, color: getColor(h.row.vowelKey), text: String(VOWELS[h.row.vowelKey].order + 1) }));
-    labelMeasurements(c, labels, hoverHits, { L, R, T, B }, true);
-    return;
-  }
   if (opts.ellipseMode && opts.ellipseMode !== 'none')
     Object.entries(groups).forEach(([key, arr]) => {
       if (opts.ellipseMode === 'both') {
@@ -1867,6 +1868,23 @@ function drawChart(canvas, data, highlightId, opts) {
           Number(settings.pointSize ?? 3.5)
         );
     });
+  if (opts.compare) {
+    const labels = drawGroups(c, opts.compare, X, Y, hoverHits);
+    drawModels(c, X, Y, L, R, T, B, hoverHits);
+    const obstacles = hoverHits.filter((h) => h.kind !== 'point' || h.focused);
+    if (role === 'student') {
+      const badges = hoverHits
+        .filter((h) => h.kind === 'group')
+        .map((h) => ({
+          ...h,
+          color: getColor(h.row.vowelKey),
+          text: String(VOWELS[h.row.vowelKey].order + 1),
+        }));
+      labelMeasurements(c, badges, obstacles, { L, R, T, B }, true);
+    } else labelMeasurements(c, labels, obstacles, { L, R, T, B }, false, true);
+    if (focusing) drawFocusedSpeaker(c, hoverHits);
+    return;
+  }
   if (role === 'teacher') drawPointValueLabels(c, points, groups, highlightId, X, Y, L, R, T, B);
   const meanLabels = [];
   if (opts.showMean)
@@ -1893,12 +1911,6 @@ function drawChart(canvas, data, highlightId, opts) {
         if (x < L || x > R || y < T || y > B) return;
         drawOutlineMarker(c, x, y, itemMarker(p.vowelKey), getColor(p.vowelKey), 5);
       });
-  if (!focusing && opts.showPoints)
-    highlighted.forEach((p) => {
-      const x = X(Number(p.f2)),
-        y = Y(Number(p.f1));
-      if (x >= L && x <= R && y >= T && y <= B) drawStar(c, x, y, 8, getColor(p.vowelKey));
-    });
   drawModels(c, X, Y, L, R, T, B, hoverHits);
   if (!(settings.polygonCompareEnabled && settings.polygonShowLabels && role === 'teacher'))
     labelMeasurements(
@@ -1910,13 +1922,23 @@ function drawChart(canvas, data, highlightId, opts) {
       focusing
     );
   if (opts.showLegend) drawCanvasLegend(c, L, R, T, B, opts.legendPosition || 'bottom-left', focusing);
-  // Paint last, so a class mean or model at the same coordinates cannot hide the selection.
-  if (focusing)
-    for (const hit of hoverHits) {
-      if (!hit.focused) continue;
-      const key = hit.row.vowelKey;
-      drawSpeakerMarker(c, hit.x, hit.y, itemMarker(key), getColor(key), 1.5 * (settings.pointSize ?? 3.5));
-    }
+  if (!focusing && opts.showPoints)
+    highlighted.forEach((p) => {
+      const x = X(Number(p.f2)),
+        y = Y(Number(p.f1));
+      if (x >= L && x <= R && y >= T && y <= B)
+        drawSpeakerMarker(c, x, y, itemMarker(p.vowelKey), getColor(p.vowelKey), 5);
+    });
+  if (focusing) drawFocusedSpeaker(c, hoverHits);
+}
+// Paint last, so a mean or model at the same coordinates cannot hide the selection.
+function drawFocusedSpeaker(c, hoverHits) {
+  const scale = c.canvas?.clientWidth < 540 ? 1.18 : 1.5;
+  for (const hit of hoverHits) {
+    if (!hit.focused) continue;
+    const key = hit.row.vowelKey;
+    drawSpeakerMarker(c, hit.x, hit.y, itemMarker(key), getColor(key), scale * (settings.pointSize ?? 3.5));
+  }
 }
 let teacherTitleHit = null,
   teacherF1LabelHit = null,
@@ -2126,7 +2148,7 @@ function clearSpeakerSelection() {
   select.replaceChildren(select.options[0]);
   select.disabled = true;
   select.removeAttribute('title');
-  for (const id of ['prevSpeaker', 'nextSpeaker', 'allSpeakers']) $(id).hidden = true;
+  for (const id of ['prevSpeaker', 'nextSpeaker', 'allSpeakers']) $(id).disabled = true;
   $('inputStatusBody').replaceChildren();
 }
 function selectSpeaker(row) {
@@ -2175,9 +2197,10 @@ function syncSpeakerControls(rows, visible) {
   $('highlightHint').textContent = hint;
   const index = choices.findIndex((row) => row.key === focusedSpeakerKey);
   if (select.selectedIndex !== index + 1) select.selectedIndex = index + 1;
-  for (const id of ['prevSpeaker', 'nextSpeaker', 'allSpeakers']) $(id).hidden = index < 0;
+  // Keep all controls in place when the current speaker falls outside a group.
+  $('allSpeakers').disabled = index < 0;
   $('prevSpeaker').disabled = index <= 0;
-  $('nextSpeaker').disabled = index >= choices.length - 1;
+  $('nextSpeaker').disabled = index < 0 || index >= choices.length - 1;
   const message = index < 0 ? '' : F1F2_I18N.t('選択中の話者') + ' ID ' + choices[index].label;
   if ($('speakerAnnouncement').textContent !== message) $('speakerAnnouncement').textContent = message;
 }
@@ -2264,6 +2287,17 @@ function buildInputStatusTable(rows = inputStatusRows()) {
       <td>${sexLabel(r.sex)}</td><td><span class="completion ${r.complete ? 'done' : 'pending'}">${r.complete ? '完了' : '未完了'} ${r.done}/${r.total}</span></td>
       <td>${r.missing.length ? esc(r.missing.join(' ')) : '—'}</td><td>${r.done}</td><td>${esc(formatTimestamp(r.last))}</td>
       <td><button class="small status-detail-btn" type="button" data-detail="${idx}">値を見る</button></td>`;
+    if (hostGrant && raw.roster?.[r.key]?.audio) {
+      const voice = document.createElement('button');
+      voice.type = 'button';
+      voice.className = 'small open-audio';
+      voice.textContent = '音声';
+      voice.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openRecording(r);
+      });
+      tr.lastElementChild.append(voice);
+    }
     body.appendChild(tr);
     const dr = document.createElement('tr');
     dr.speakerKey = r.key;
@@ -2337,10 +2371,11 @@ function drawSpeakerMarker(c, x, y, shape, color, r) {
   c.globalAlpha = 1;
   markerPath(c, x, y, shape, r);
   c.strokeStyle = '#132b3d';
-  c.lineWidth = 8;
+  const narrow = c.canvas?.clientWidth < 540;
+  c.lineWidth = narrow ? 6 : 8;
   c.stroke();
   c.strokeStyle = '#fff';
-  c.lineWidth = 4.25;
+  c.lineWidth = narrow ? 3 : 4.25;
   c.stroke();
   c.fillStyle = color;
   c.fill();
@@ -2409,13 +2444,16 @@ function labelMeasurements(c, labels, obstacles, { L, R, T, B }, compact = false
     }
     if (!slot) continue;
     placed.push(slot);
-    const angle = Math.atan2(slot.y - y, slot.x - x);
-    c.beginPath();
-    c.moveTo(x + Math.cos(angle) * 8, y + Math.sin(angle) * 8);
-    c.lineTo(slot.x, slot.y);
-    c.strokeStyle = color;
-    c.lineWidth = 1;
-    c.stroke();
+    // Paired labels refer to both groups, never to an invented midpoint measurement.
+    if (!source.paired) {
+      const angle = Math.atan2(slot.y - y, slot.x - x);
+      c.beginPath();
+      c.moveTo(x + Math.cos(angle) * 8, y + Math.sin(angle) * 8);
+      c.lineTo(slot.x, slot.y);
+      c.strokeStyle = color;
+      c.lineWidth = 1;
+      c.stroke();
+    }
     c.beginPath();
     c.roundRect(slot.x - w / 2, slot.y - h / 2, w, h, Math.min(8, h / 2));
     c.fillStyle = badge ? color : '#fff';
@@ -2457,7 +2495,8 @@ function drawStar(c, cx, cy, r, color) {
   c.save();
   c.fillStyle = color;
   c.strokeStyle = '#fff';
-  c.lineWidth = 2;
+  c.lineWidth = 3;
+  c.lineJoin = 'round';
   c.beginPath();
   for (let i = 0; i < 10; i++) {
     const a = -Math.PI / 2 + (i * Math.PI) / 5,
@@ -2468,8 +2507,8 @@ function drawStar(c, cx, cy, r, color) {
     else c.lineTo(x, y);
   }
   c.closePath();
-  c.fill();
   c.stroke();
+  c.fill();
   c.restore();
 }
 function groupByKey(data) {
