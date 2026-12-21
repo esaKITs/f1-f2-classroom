@@ -1,11 +1,11 @@
 /*
  * esaKITs — F1–F2 Classroom
  * Copyright 2026 Tetsuya Esaki / esaKITs — Enhanced Smart AI Kits
- * Apache License 2.0. Modified for v1.3.0 host grants and item records.
+ * Apache License 2.0. Modified for v1.4.0 optional, host-controlled audio.
  */
 (function (global) {
   'use strict';
-  const VERSION = '1.3.0',
+  const VERSION = '1.4.0',
     alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const now = () => new Date().toISOString();
   function random(n) {
@@ -66,7 +66,7 @@
     const [meta, settings, points] = await Promise.all(
       ['meta', 'settings', 'publicPoints'].map((p) => value(s.child(p)))
     );
-    if (!meta) fail('missing');
+    if (!meta || meta.kind === 'recordings') fail('missing');
     return { meta, settings: settings || {}, points: points || {}, uid: c.uid };
   }
   // Existing RTDB rules check claims/$uid/key against private/recoveryKey.
@@ -87,39 +87,43 @@
     } // already released by a different device
   }
   function grant(sid, token, operation) {
-    return serial(async () => {
-      if (!token || typeof token !== 'string') fail('host');
-      const c = await client(true),
-        s = ref(c, sid),
-        claim = 'claims/' + c.uid;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          await s.child(claim).set({ key: token });
-        } catch (e) {
-          if (denied(e)) fail('host');
-          throw e;
-        }
-        let acquired = false;
-        try {
-          await s.update({ 'private/ownerUid': c.uid, [claim]: null });
-          acquired = true;
-          const priv = await value(s.child('private'));
-          if (!priv || priv.ownerUid !== c.uid || priv.recoveryKey !== token) fail('host');
-          return await operation(s, priv);
-        } catch (e) {
-          if (!denied(e)) throw e;
-          if (attempt === 2) fail('busy');
-          await new Promise((resolve) => setTimeout(resolve, 80 + Math.random() * 150));
-        } finally {
-          if (acquired) await release(s);
-          else
-            await s
-              .child(claim)
-              .remove()
-              .catch(() => {});
-        }
+    return serial(() => withGrant(sid, token, operation, 4));
+  }
+  async function withGrant(sid, token, operation, attempts = 1) {
+    if (!token || typeof token !== 'string') fail('host');
+    const c = await client(true),
+      s = ref(c, sid),
+      claim = 'claims/' + c.uid;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      try {
+        await s.child(claim).set({ key: token });
+      } catch (e) {
+        if (denied(e)) fail('host');
+        throw e;
       }
-    });
+      let acquired = false;
+      try {
+        await s.update({ 'private/ownerUid': c.uid, [claim]: null });
+        acquired = true;
+        const priv = await value(s.child('private'));
+        if (!priv || priv.ownerUid !== c.uid || priv.recoveryKey !== token) fail('host');
+        return await operation(s, priv);
+      } catch (e) {
+        if (!denied(e)) throw e;
+        // A second host tab can briefly take either grant for a roster refresh.
+        // Retry the whole pair, never just the inner operation with a stale grant.
+        if (attempts === 1) throw e;
+        if (attempt + 1 === attempts) fail('busy');
+        await new Promise((resolve) => setTimeout(resolve, 80 + Math.random() * 150));
+      } finally {
+        if (acquired) await release(s);
+        else
+          await s
+            .child(claim)
+            .remove()
+            .catch(() => {});
+      }
+    }
   }
   async function create(name, settings) {
     const c = await client(true);
@@ -156,7 +160,7 @@
     if (!/^[0-9a-f]{64}$/.test(token || '')) fail('host');
     return grant(sid, token, async (s, priv) => {
       const [data, roster] = await Promise.all([publicData(sid, true), value(s.child('privateRoster'))]);
-      return { ...data, roster: roster || {}, token, key: priv.backupKey };
+      return { ...data, roster: roster || {}, hasAudioInbox: !!priv.inbox, token, key: priv.backupKey };
     });
   }
   async function recover(sid, input) {
@@ -191,22 +195,37 @@
     if (!key) fail('host');
     return open(sid, await derive(key));
   }
+  // Audio has a separate write gate. RTDB already enforces meta.active on each
+  // participant's own privateRoster entry. Never listen to the recording bytes
+  // or put their credentials, filenames or download URLs in shared class data.
+  function linkedWrite(s, patch, boxId, audioPatch) {
+    const updates = {};
+    for (const [field, data] of Object.entries(patch)) updates[s.key + '/' + field] = data;
+    for (const [field, data] of Object.entries(audioPatch)) updates[boxId + (field ? '/' + field : '')] = data;
+    return s.parent.update(updates);
+  }
   async function rotate(sid, token) {
     const next = await credentials(),
       grantId = random(16);
-    await grant(sid, token, (s) =>
-      s.update({
+    await grant(sid, token, async (s, { inbox }) => {
+      const patch = {
         'private/recoveryKey': next.token,
         'private/backupKey': next.key,
         'meta/grantId': grantId,
         'meta/updatedAt': now(),
         claims: null,
-      })
-    );
+      };
+      if (!inbox) return s.update(patch);
+      const secret = random(48);
+      patch['private/inbox/token'] = secret;
+      return withGrant(inbox.id, inbox.token, () =>
+        linkedWrite(s, patch, inbox.id, { 'private/recoveryKey': secret, claims: null })
+      );
+    });
     return { ...next, grantId };
   }
-  function update(sid, token, { settings, name, active }) {
-    return grant(sid, token, async (s) => {
+  function update(sid, token, { settings, name, active, audioEnabled }) {
+    return grant(sid, token, async (s, priv) => {
       const meta = await value(s.child('meta')),
         t = now();
       if (meta.active === false && active !== true) fail('closed');
@@ -216,8 +235,60 @@
       if (typeof active === 'boolean') {
         patch['meta/active'] = active;
         patch[active ? 'meta/resumedAt' : 'meta/closedAt'] = t;
+        // Reopening numeric submissions never opts students back into audio.
+        audioEnabled = false;
       }
-      await s.update(patch);
+      if (typeof audioEnabled !== 'boolean' || audioEnabled === !!meta.audioInbox) return s.update(patch);
+      if (priv.inbox) {
+        const { id, token } = priv.inbox;
+        patch['meta/audioInbox'] = audioEnabled ? id : null;
+        return withGrant(id, token, () => linkedWrite(s, patch, id, { 'meta/active': audioEnabled }));
+      }
+      if (!audioEnabled) fail('audioClosed');
+      const id = random(12),
+        secret = random(48);
+      patch['private/inbox'] = { id, token: secret };
+      patch['meta/audioCleared'] = null;
+      patch['meta/audioInbox'] = id;
+      await linkedWrite(s, patch, id, {
+        '': {
+          meta: { kind: 'recordings', active: true },
+          private: { ownerUid: priv.ownerUid, recoveryKey: secret },
+        },
+      });
+      await release(s.parent.child(id));
+    });
+  }
+  function recording(sid, token, uid, removeRevision = null) {
+    if (typeof uid !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) fail('audioMissing');
+    return grant(sid, token, (s, { inbox }) => {
+      if (!inbox) fail('audioMissing');
+      return withGrant(inbox.id, inbox.token, async (box) => {
+        const path = 'privateRoster/' + uid;
+        if (removeRevision === null) return value(box.child(path));
+        if ((await value(box.child(path + '/revision'))) !== removeRevision) fail('audioMissing');
+        return linkedWrite(s, { [path + '/audio']: null, 'meta/audioChange': random(16) }, inbox.id, {
+          [path]: null,
+        });
+      });
+    });
+  }
+  function clearRecordings(sid, token) {
+    return grant(sid, token, async (s, { inbox }) => {
+      if (!inbox) return;
+      const patch = {
+        'meta/audioChange': random(16),
+        'meta/audioCleared': true,
+        'private/inbox': null,
+        'meta/audioInbox': null,
+      };
+      // Close the gate and delete even orphaned recordings, without touching
+      // IDs, measurement values or class history. A future opt-in gets a new box.
+      const roster = await value(s.child('privateRoster'));
+      for (const uid of Object.keys(roster || {})) patch['privateRoster/' + uid + '/audio'] = null;
+      return withGrant(inbox.id, inbox.token, () =>
+        linkedWrite(s, patch, inbox.id, { 'meta/active': false, privateRoster: null })
+      );
     });
   }
   async function check(sid, token) {
@@ -251,21 +322,25 @@
     }
     return () => unsub.forEach((fn) => fn());
   }
-  async function submit(sid, id, sex, records) {
+  async function submit(sid, id, sex, records, audio = null) {
     const pid = id.trim();
     if (!pid || pid.length > 24) fail('id');
     if (!['male', 'female', 'noanswer'].includes(sex) || !records.length) fail('values');
     const c = await client(),
       s = ref(c, sid);
     const [meta, settings] = await Promise.all(['meta', 'settings'].map((k) => value(s.child(k))));
-    if (!meta?.active) fail('closed');
+    if (!meta?.active || meta.kind === 'recordings') fail('closed');
+    if (audio && (!meta.audioInbox || audio.inbox !== meta.audioInbox)) fail('audioClosed');
     const keys = settings?.measurementItems?.map((i) => i.itemId) || settings?.selectedVowels || [];
     const t = now(),
       prefix = 'publicPoints/' + c.uid + '/',
+      personal = 'privateRoster/' + c.uid + '/',
       patch = {
         [prefix + 'sex']: sex,
         [prefix + 'updatedAt']: t,
-        ['privateRoster/' + c.uid]: { participantId: pid, sex, updatedAt: t },
+        [personal + 'participantId']: pid,
+        [personal + 'sex']: sex,
+        [personal + 'updatedAt']: t,
       };
     for (const r of records) {
       const { itemId, language, phoneme, exampleWord, f1, f2 } = r;
@@ -283,9 +358,15 @@
       };
     }
     try {
-      await s.update(patch);
+      if (!audio) return await s.update(patch);
+      const revision = random(16);
+      patch[personal + 'audio'] = { revision, participantId: pid, updatedAt: t };
+      // The upload and the numeric submission either both succeed or both fail.
+      await linkedWrite(s, patch, code(meta.audioInbox), {
+        ['privateRoster/' + c.uid]: { revision, bytes: audio.bytes },
+      });
     } catch (e) {
-      if (denied(e)) fail('closed');
+      if (denied(e)) fail(audio ? 'audioClosed' : 'closed');
       throw e;
     }
   }
@@ -298,6 +379,8 @@
     check,
     watch,
     submit,
+    recording,
+    clearRecordings,
     publicData,
     roster: (sid, token) => grant(sid, token, async (s) => (await value(s.child('privateRoster'))) || {}),
     summary: async (sid, wasActive) => {

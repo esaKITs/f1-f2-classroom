@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   esaKITs — F1–F2 Classroom
-  Modified for v1.3.1, teacher speaker selection and point highlighting.
+  Modified for v1.4.0, interactive demo and optional voice attachments.
   Copyright 2026 Tetsuya Esaki / esaKITs — Enhanced Smart AI Kits
 
   Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,10 +24,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>F1–F2 Classroom v1.3.1</title>
+    <title>F1–F2 Classroom v1.4.0</title>
     <meta name="referrer" content="no-referrer" />
-    <link rel="stylesheet" href="analysis.css?v=1.3.1" />
-    <link rel="stylesheet" href="classroom.css?v=1.3.1" />
+    <link rel="stylesheet" href="analysis.css?v=1.4.0" />
+    <link rel="stylesheet" href="classroom.css?v=1.4.0" />
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/12.17.1/firebase-app-compat.js"></script>
@@ -48,7 +48,7 @@
         </svg>
         <h1>F1–F2 Classroom</h1></a
       >
-      <span class="tag">B-1 v1.3.1</span><span class="spacer"></span>
+      <span class="tag">B-1 v1.4.0</span><span class="spacer"></span>
       <span id="syncStat" class="syncstat" role="status"></span>
       <a href="./" id="homeLink" class="hidden">授業一覧</a>
     </header>
@@ -83,6 +83,58 @@
             </form>
           </section>
         </div>
+        <a id="tryDemo" href="?demo=1">
+          <svg width="84" height="54" viewBox="0 0 84 54" aria-hidden="true">
+            <path d="M3 3h77v47" fill="none" stroke="#90a8b6" />
+            <g fill-opacity=".12" stroke-width="1.4">
+              <ellipse
+                transform="rotate(-14 19 15)"
+                cx="19"
+                cy="15"
+                rx="16"
+                ry="8"
+                fill="#0067ac"
+                stroke="#0067ac"
+              />
+              <ellipse
+                transform="rotate(-25 38 35)"
+                cx="38"
+                cy="35"
+                rx="16"
+                ry="10"
+                fill="#bc4700"
+                stroke="#bc4700"
+              />
+              <ellipse
+                transform="rotate(-28 63 17)"
+                cx="63"
+                cy="17"
+                rx="13"
+                ry="8"
+                fill="#007963"
+                stroke="#007963"
+              />
+            </g>
+            <circle cx="19" cy="15" r="3.2" fill="#0067ac" />
+            <rect x="35" y="32" width="6" height="6" rx="1" fill="#bc4700" />
+            <path d="M63 13l4 7h-8z" fill="#007963" />
+          </svg>
+          <span
+            ><strong>デモを試す</strong
+            ><span>108人の模擬データで、一人の母音とクラスの分布を見比べられます。</span></span
+          >
+          <svg
+            aria-hidden="true"
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path d="M3 12h17m-7-7 7 7-7 7" />
+          </svg>
+        </a>
         <div class="historyTitle row">
           <h2>最近の授業</h2>
           <span class="spacer"></span><button class="link" id="recoverBtn">再開用キーで復旧</button>
@@ -102,6 +154,7 @@
             </button>
             <span class="spacer"></span><button id="openStudentBtn" class="link">学生画面を確認 ↗</button>
           </div>
+          <p id="instructions" hidden>IDか「参加者」から話者を選べます。</p>
           <nav class="row">
             <button id="inviteBtn" class="primary">学生を招待</button><button id="editItems">測定項目</button>
             <button id="classSettings">授業設定</button><button id="management">セッション管理</button>
@@ -116,19 +169,21 @@
           <section class="teacher-primary">
             <section class="card chart-card" id="teacherChart">
               <div class="plotTools row">
-                <h2>F1–F2 母音空間</h2>
+                <h2 aria-label="F1–F2 母音空間">F1–F2<span> 母音空間</span></h2>
                 <div id="speakerControls" role="group" aria-label="話者の切り替え">
                   <select id="speakerSelect" aria-label="話者を選ぶ" disabled>
                     <option value="">話者を選ぶ</option>
                   </select>
-                  <button id="prevSpeaker" aria-label="前の話者" title="前の話者" hidden>← <span>前</span></button>
-                  <button id="nextSpeaker" aria-label="次の話者" title="次の話者" hidden><span>次</span> →</button>
-                  <button id="allSpeakers" class="link" hidden>全員に戻る</button>
+                  <button id="prevSpeaker" aria-label="前の話者" title="前の話者" disabled><span>前</span></button>
+                  <button id="nextSpeaker" aria-label="次の話者" title="次の話者" disabled><span>次</span></button>
+                  <button id="allSpeakers" class="link" disabled>強調を解除</button>
                   <span id="speakerAnnouncement" class="sr-only" role="status" data-i18n-skip></span>
                 </div>
                 <div class="spacer"></div>
                 <label class="check" id="modelSwitch"
-                  ><input type="checkbox" checked id="showModel" />◇ モデル値</label
+                  ><input type="checkbox" checked id="showModel" /><span class="modelStar" aria-hidden="true"
+                    >★</span
+                  ><span>モデル値</span></label
                 >
                 <label class="check"
                   ><span>表示対象</span
@@ -136,15 +191,27 @@
                     <option value="all">全体</option>
                     <option value="male">男性</option>
                     <option value="female">女性</option>
+                    <option value="both">男女比較</option>
                   </select></label
                 >
+                <div id="groupViews" role="group" aria-label="表示対象" hidden>
+                  <button data-view="all" aria-pressed="false">全体</button>
+                  <button data-view="male" aria-pressed="false">男性</button>
+                  <button data-view="female" aria-pressed="false">女性</button>
+                  <button data-view="both" aria-pressed="true">男女比較</button>
+                </div>
                 <button id="fullscreenBtn" class="small">全画面</button>
                 <button id="fullscreenExitBtn" class="small">全画面を終了</button>
               </div>
               <div class="body">
                 <div id="hostLegend" class="legend"></div>
+                <div id="groupKey" role="status" data-i18n-skip hidden></div>
                 <div class="chart-shell" id="teacherChartShell">
-                  <canvas id="teacherCanvas" aria-label="F1–F2 母音空間" aria-describedby="speakerAnnouncement"></canvas>
+                  <canvas
+                    id="teacherCanvas"
+                    aria-label="F1–F2 母音空間"
+                    aria-describedby="groupKey speakerAnnouncement viewNote"
+                  ></canvas>
                 </div>
                 <div
                   id="chartResizer"
@@ -156,11 +223,13 @@
                 ></div>
 
                 <div id="teacherPlotNote" class="tiny"></div>
+                <div id="viewNote" data-i18n-skip hidden></div>
               </div>
             </section>
             <section class="card">
               <h2>集計</h2>
               <div class="body">
+                <table id="pairedSummary" class="table" data-i18n-skip hidden></table>
                 <table class="table">
                   <thead>
                     <tr>
@@ -874,6 +943,41 @@
               個人を特定できる情報は入力しないでください。性別と測定値はIDを除いて授業内で共有されます。
             </div>
             <div id="studentInputs"></div>
+            <section id="attachment" hidden>
+              <input
+                type="file"
+                id="audioFile"
+                accept=".wav,.m4a,.mp3,audio/wav,audio/x-wav,audio/mp4,audio/mpeg"
+                hidden
+              />
+              <button id="attachAudio" type="button" aria-describedby="audioHint">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  aria-hidden="true"
+                >
+                  <path d="M3 10v4m4-8v12M12 3v18m5-15v12m4-8v4" />
+                </svg>
+                <span>音声を添付（任意）</span>
+              </button>
+              <div id="audioDraft" hidden>
+                <div class="row">
+                  <b id="audioName" data-i18n-skip></b
+                  ><button id="detachAudio" type="button" class="link">添付を外す</button>
+                </div>
+                <audio id="audioPreview" controls preload="metadata" aria-label="送信前に試聴"></audio>
+              </div>
+              <p id="audioHint">
+                1人1ファイル、2
+                MBまで（WAV・M4A・MP3）。音声は送信後、教師だけが再生・保存できます。教師が削除するか、新しい音声を送るまで残ります。
+              </p>
+              <div id="audioError" role="alert"></div>
+            </section>
             <button id="submitBtn" class="primary full">クラスに送信／更新</button>
             <div id="studentStatus" role="status"></div>
           </section>
@@ -973,8 +1077,36 @@
         <div class="modalContent stack">
           <label>授業名<input type="text" id="rename" maxlength="80" /></label>
           <label class="check"><input type="checkbox" id="shareModels" />学生のグラフにもモデル値を表示する</label>
+          <div>
+            <label class="check"
+              ><input
+                type="checkbox"
+                id="allowAudio"
+                aria-describedby="audioPolicy"
+              />音声の提出を受け付ける</label
+            >
+            <p class="tiny" id="audioPolicy">
+              学生は測定値だけでも送信できます。音声は「参加者」で確認できます。受付をオフにしても、提出済みの音声は残ります。
+            </p>
+          </div>
           <button id="saveClass" class="primary">変更を保存</button>
           <div id="classError" role="alert"></div>
+        </div>
+      </dialog>
+      <dialog id="recordingDialog" aria-labelledby="recordingTitle">
+        <div class="modalTop row">
+          <h2 id="recordingTitle">提出された音声</h2>
+          <span class="spacer"></span><button data-close aria-label="閉じる">×</button>
+        </div>
+        <div class="modalContent stack">
+          <b id="recordingOwner" data-i18n-skip></b>
+          <div id="recordingStatus" role="status"></div>
+          <audio id="recordingPlayer" controls preload="metadata" aria-label="提出された音声" hidden></audio>
+          <div class="row">
+            <a id="downloadAudio" download hidden>音声を保存</a>
+            <span class="spacer"></span>
+            <button type="button" id="deleteAudio" class="danger">音声を削除</button>
+          </div>
         </div>
       </dialog>
       <dialog id="manage" aria-labelledby="manageTitle">
@@ -998,6 +1130,7 @@
           <button id="rotate">ホストURLを再発行</button>
           <div id="manageFeedback" role="status"></div>
           <div class="divider"></div>
+          <button type="button" id="clearAudio" class="danger" hidden>音声をすべて削除</button>
           <p id="endNote">終了すると学生の送信が止まります。結果の閲覧と書き出しは続けられます。</p>
           <button id="endClass" class="danger">授業を終了</button>
         </div>
@@ -1106,12 +1239,12 @@
       <div id="pointTooltip" class="point-tooltip hidden" role="status" aria-live="polite"></div>
     </main>
 
-    <footer>esaKITs — Enhanced Smart AI Kits<span class="mobileVersion"> · B-1 v1.3.1</span></footer>
-    <script src="firebase-config.js?v=1.3.1"></script>
-    <script src="firebase-backend.js?v=1.3.1"></script>
-    <script src="analysis.js?v=1.3.1"></script>
-    <script src="items.js?v=1.3.1"></script>
-    <script src="i18n.js?v=1.3.1"></script>
-    <script src="classroom.js?v=1.3.1"></script>
+    <footer>esaKITs — Enhanced Smart AI Kits<span class="mobileVersion"> · B-1 v1.4.0</span></footer>
+    <script src="firebase-config.js?v=1.4.0"></script>
+    <script src="firebase-backend.js?v=1.4.0"></script>
+    <script src="analysis.js?v=1.4.0"></script>
+    <script src="items.js?v=1.4.0"></script>
+    <script src="i18n.js?v=1.4.0"></script>
+    <script src="classroom.js?v=1.4.0"></script>
   </body>
 </html>

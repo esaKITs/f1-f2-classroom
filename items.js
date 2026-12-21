@@ -1,4 +1,4 @@
-/* esaKITs — F1–F2 Classroom, v1.3.0. Apache License 2.0. */
+/* esaKITs — F1–F2 Classroom, v1.4.0. Apache License 2.0. */
 const palette = ['#0067ac', '#bc4700', '#007963', '#83479b', '#9e3767', '#866000', '#315197', '#3b7831'];
 const symbols = { circle: '●', square: '■', triangle: '▲', diamond: '◆' };
 const markerNames = Object.keys(symbols);
@@ -206,15 +206,7 @@ function drawModels(c, X, Y, L, R, T, B, hits) {
     const x = X(i.modelF2),
       y = Y(i.modelF1);
     if (x < L || x > R || y < T || y > B) continue;
-    c.save();
-    markerPath(c, x, y, 'diamond', 10);
-    c.strokeStyle = 'white';
-    c.lineWidth = 5;
-    c.stroke();
-    c.strokeStyle = getColor(i.itemId);
-    c.lineWidth = 2.7;
-    c.stroke();
-    c.restore();
+    drawStar(c, x, y, c.canvas?.clientWidth < 540 ? 8.5 : 11, getColor(i.itemId));
     hits.push({
       kind: 'model',
       name: 'モデル値',
