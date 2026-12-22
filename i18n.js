@@ -286,6 +286,15 @@
     translations: TRANSLATIONS,
   };
 })({
+  共通: 'Common',
+  共通モデル: 'Common model',
+  'この表示のモデル値は未設定です。': 'No model values for this view.',
+  男性モデル: 'Male model',
+  女性モデル: 'Female model',
+  '男性・女性モデル': 'Male and female models',
+  モデル値の入力先: 'Model values',
+  '男女別に設定するときは「男性」「女性」に切り替えて入力します。数字は設定済みの項目数です。':
+    'Select Male or Female to enter separate models. The counts show how many items have values.',
   模擬データ: 'Sample',
   母音空間: 'vowel space',
   強調を解除: 'Clear focus',

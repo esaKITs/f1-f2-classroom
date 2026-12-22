@@ -1325,6 +1325,7 @@ function copyPlainText(text, msg) {
 function exportChartOpts(background, pixelRatio) {
   return {
     ...teacherGroups(filteredData()),
+    exportImage: true,
     showMean: settings.showMean,
     ellipseMode: settings.ellipseMode,
     showReference: $('showReference').checked,
@@ -1621,8 +1622,11 @@ function renderTeacher() {
   $('visibleDataCount').textContent = fd.length;
   $('topStat').textContent = currentSession ? snapshot.sessionName || '' : '';
   const view = teacherGroups(fd);
+  const models = modelLayer();
+  showModelKey('hostModelKey', models);
   drawChart($('teacherCanvas'), fd, focusedSpeakerKey, {
     ...view,
+    models,
     showMean: settings.showMean,
     ellipseMode: settings.ellipseMode,
     showReference: $('showReference').checked,
@@ -1716,11 +1720,22 @@ function drawChart(canvas, data, highlightId, opts) {
     c.fillStyle = '#fff';
     c.fillRect(0, 0, W, H);
   }
+  const models = opts.models || modelLayer();
+  const keyOnImage = opts.exportImage && models.bySex && models.labels.length;
+  if (keyOnImage) {
+    c.save();
+    c.fillStyle = '#172c40';
+    c.font = '600 14px sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(models.labels.join('     '), W / 2, H - 14);
+    c.restore();
+  }
   const m = W < 540 ? { l: 20, r: 58, t: 55, b: 20 } : { l: 34, r: 88, t: 66, b: 28 };
   const L = m.l,
     R = W - m.r,
     T = m.t,
-    B = H - m.b;
+    B = H - m.b - (keyOnImage ? 24 : 0);
   const f1Min = settings.f1Min,
     f1Max = settings.f1Max,
     f2Min = settings.f2Min,
@@ -1870,7 +1885,7 @@ function drawChart(canvas, data, highlightId, opts) {
     });
   if (opts.compare) {
     const labels = drawGroups(c, opts.compare, X, Y, hoverHits);
-    drawModels(c, X, Y, L, R, T, B, hoverHits);
+    drawModels(c, X, Y, L, R, T, B, hoverHits, models);
     const obstacles = hoverHits.filter((h) => h.kind !== 'point' || h.focused);
     if (role === 'student') {
       const badges = hoverHits
@@ -1911,7 +1926,7 @@ function drawChart(canvas, data, highlightId, opts) {
         if (x < L || x > R || y < T || y > B) return;
         drawOutlineMarker(c, x, y, itemMarker(p.vowelKey), getColor(p.vowelKey), 5);
       });
-  drawModels(c, X, Y, L, R, T, B, hoverHits);
+  drawModels(c, X, Y, L, R, T, B, hoverHits, models);
   if (!(settings.polygonCompareEnabled && settings.polygonShowLabels && role === 'teacher'))
     labelMeasurements(
       c,
@@ -2491,15 +2506,17 @@ function drawOutlineMarker(c, x, y, shape, color, r = 5) {
   c.stroke();
   c.restore();
 }
-function drawStar(c, cx, cy, r, color) {
+function drawStar(c, cx, cy, r, color, symbol = '★') {
+  const hollow = symbol === '☆',
+    points = symbol === '✦' ? 4 : 5;
   c.save();
-  c.fillStyle = color;
+  c.fillStyle = hollow ? '#fff' : color;
   c.strokeStyle = '#fff';
-  c.lineWidth = 3;
+  c.lineWidth = hollow ? 4.5 : 3;
   c.lineJoin = 'round';
   c.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const a = -Math.PI / 2 + (i * Math.PI) / 5,
+  for (let i = 0; i < 2 * points; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / points,
       rr = i % 2 === 0 ? r : r * 0.42,
       x = cx + Math.cos(a) * rr,
       y = cy + Math.sin(a) * rr;
@@ -2509,6 +2526,11 @@ function drawStar(c, cx, cy, r, color) {
   c.closePath();
   c.stroke();
   c.fill();
+  if (hollow) {
+    c.strokeStyle = color;
+    c.lineWidth = 1.8;
+    c.stroke();
+  }
   c.restore();
 }
 function groupByKey(data) {
