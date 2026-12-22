@@ -232,7 +232,7 @@ async function testSpeakerFocus(t, tablet, s) {
 async function run(b) {
   let t = await page(b);
   await t.goto(site);
-  assert.equal(await t.title(), 'F1–F2 Classroom v1.4.0');
+  assert.equal(await t.title(), 'F1–F2 Classroom v1.4.1');
   assert(await t.isVisible('#home'));
   assert(!(await t.isVisible('#teacherView')));
   assert.equal(await t.evaluate(() => B1_FIREBASE_CONFIG.projectId), 'demo-classroom');

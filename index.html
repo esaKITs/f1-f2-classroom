@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   esaKITs — F1–F2 Classroom
-  Modified for v1.4.0, interactive demo and optional voice attachments.
+  Modified for v1.4.1, shared and sex-specific F1/F2 models.
   Copyright 2026 Tetsuya Esaki / esaKITs — Enhanced Smart AI Kits
 
   Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,10 +24,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>F1–F2 Classroom v1.4.0</title>
+    <title>F1–F2 Classroom v1.4.1</title>
     <meta name="referrer" content="no-referrer" />
-    <link rel="stylesheet" href="analysis.css?v=1.4.0" />
-    <link rel="stylesheet" href="classroom.css?v=1.4.0" />
+    <link rel="stylesheet" href="analysis.css?v=1.4.1" />
+    <link rel="stylesheet" href="classroom.css?v=1.4.1" />
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/12.17.1/firebase-app-compat.js"></script>
@@ -48,7 +48,7 @@
         </svg>
         <h1>F1–F2 Classroom</h1></a
       >
-      <span class="tag">B-1 v1.4.0</span><span class="spacer"></span>
+      <span class="tag">B-1 v1.4.1</span><span class="spacer"></span>
       <span id="syncStat" class="syncstat" role="status"></span>
       <a href="./" id="homeLink" class="hidden">授業一覧</a>
     </header>
@@ -206,11 +206,12 @@
               <div class="body">
                 <div id="hostLegend" class="legend"></div>
                 <div id="groupKey" role="status" data-i18n-skip hidden></div>
+                <div id="hostModelKey" class="modelKey" data-i18n-skip hidden></div>
                 <div class="chart-shell" id="teacherChartShell">
                   <canvas
                     id="teacherCanvas"
                     aria-label="F1–F2 母音空間"
-                    aria-describedby="groupKey speakerAnnouncement viewNote"
+                    aria-describedby="groupKey hostModelKey speakerAnnouncement viewNote"
                   ></canvas>
                 </div>
                 <div
@@ -991,7 +992,10 @@
                 ><button data-group="both" aria-pressed="false">男性＋女性比較</button>
               </div>
               <div id="studentLegend" class="legend"></div>
-              <div class="chart-shell"><canvas id="studentCanvas" aria-label="F1–F2 母音空間"></canvas></div>
+              <div id="studentModelKey" class="modelKey" data-i18n-skip hidden></div>
+              <div class="chart-shell">
+                <canvas id="studentCanvas" aria-label="F1–F2 母音空間" aria-describedby="studentModelKey studentNote"></canvas>
+              </div>
               <div id="studentNote" class="muted"></div>
               <div id="groupStats"></div>
             </div>
@@ -1045,6 +1049,17 @@
             <h3>測定項目</h3>
             <b id="itemCount"></b><span class="spacer"></span
             ><span class="muted">語・項目とモデル値は任意です。</span>
+          </div>
+          <div id="modelEditor" hidden>
+            <div class="modelHeading">
+              <b>モデル値の入力先</b>
+              <div id="modelGroups" role="group" aria-label="モデル値の入力先" aria-describedby="modelGuide">
+                <button type="button" data-model="common" aria-pressed="true"><span>共通</span><b></b></button>
+                <button type="button" data-model="male" aria-pressed="false"><span>男性</span><b></b></button>
+                <button type="button" data-model="female" aria-pressed="false"><span>女性</span><b></b></button>
+              </div>
+            </div>
+            <p id="modelGuide">男女別に設定するときは「男性」「女性」に切り替えて入力します。数字は設定済みの項目数です。</p>
           </div>
           <div id="itemRows"></div>
           <div id="emptyEditor">上の音素を選ぶか、音素を直接入力してください。</div>
@@ -1239,12 +1254,12 @@
       <div id="pointTooltip" class="point-tooltip hidden" role="status" aria-live="polite"></div>
     </main>
 
-    <footer>esaKITs — Enhanced Smart AI Kits<span class="mobileVersion"> · B-1 v1.4.0</span></footer>
-    <script src="firebase-config.js?v=1.4.0"></script>
-    <script src="firebase-backend.js?v=1.4.0"></script>
-    <script src="analysis.js?v=1.4.0"></script>
-    <script src="items.js?v=1.4.0"></script>
-    <script src="i18n.js?v=1.4.0"></script>
-    <script src="classroom.js?v=1.4.0"></script>
+    <footer>esaKITs — Enhanced Smart AI Kits<span class="mobileVersion"> · B-1 v1.4.1</span></footer>
+    <script src="firebase-config.js?v=1.4.1"></script>
+    <script src="firebase-backend.js?v=1.4.1"></script>
+    <script src="analysis.js?v=1.4.1"></script>
+    <script src="items.js?v=1.4.1"></script>
+    <script src="i18n.js?v=1.4.1"></script>
+    <script src="classroom.js?v=1.4.1"></script>
   </body>
 </html>

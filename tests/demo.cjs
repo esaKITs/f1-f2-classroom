@@ -35,10 +35,7 @@ async function test(b) {
   assert(await p.isHidden('#management'));
   assert(await p.isHidden('#attachment'));
   assert.equal(await p.locator('#pairedSummary tbody tr').count(), 6);
-  assert.deepEqual(await p.locator('#groupKey span').allTextContents(), [
-    '● 男性平均  n=54',
-    '▲ 女性平均  n=54',
-  ]);
+  assert.deepEqual(await p.locator('#groupKey span').allTextContents(), ['● 男性平均  n=54', '▲ 女性平均  n=54']);
   const hits = () =>
     p.evaluate(() => {
       const h = pointHitMaps.get($('teacherCanvas'));
@@ -48,7 +45,8 @@ async function test(b) {
         h.filter((x) => x.kind === 'model').length,
       ];
     });
-  assert.deepEqual(await hits(), [6, 12, 6]);
+  assert.deepEqual(await hits(), [6, 12, 12]);
+  assert.deepEqual(await p.locator('#hostModelKey span').allTextContents(), ['★ 男性モデル', '☆ 女性モデル']);
   const box = () =>
     p.evaluate(() =>
       [
@@ -74,22 +72,27 @@ async function test(b) {
     await p.setViewportSize({ width, height });
     await p.waitForTimeout(140);
     await screenshot(p, 'demo-' + width);
-    assert(
-      await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
-      'overflow at ' + width
-    );
+    assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'overflow at ' + width);
     const layout = await box();
     for (const group of ['male', 'female', 'all', 'both']) {
       await p.click('[data-view=' + group + ']');
       assert.deepEqual(await hits(), [
         group === 'male' ? 0 : 6,
         group === 'all' ? 0 : group === 'both' ? 12 : 6,
-        6,
+        group === 'both' ? 12 : 6,
       ]);
+      const labels = {
+        male: ['★ 男性モデル'],
+        female: ['☆ 女性モデル'],
+        all: ['✦ 共通モデル'],
+        both: ['★ 男性モデル', '☆ 女性モデル'],
+      };
+      assert.deepEqual(await p.locator('#hostModelKey span').allTextContents(), labels[group]);
       assert.deepEqual(await box(), layout, 'button movement at ' + width + ' ' + group);
     }
     await p.uncheck('#showModel');
     assert.deepEqual(await hits(), [6, 12, 0]);
+    assert(await p.isHidden('#hostModelKey'));
     await p.check('#showModel');
     await p.click('#nextSpeaker');
     assert.equal(await p.inputValue('#highlightId'), '2');

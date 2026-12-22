@@ -1,4 +1,4 @@
-/* esaKITs — F1–F2 Classroom, v1.4.0. Apache License 2.0. */
+/* esaKITs — F1–F2 Classroom, v1.4.1. Apache License 2.0. */
 const errors = {
   audioClosed: '音声の受付は終了しました。測定値だけを送信できます。',
   audioFile: '再生できるWAV・M4A・MP3の音声を選んでください。',
@@ -243,7 +243,6 @@ function renderSession() {
     pill($('statusPill'), active);
     for (const id of ['inviteBtn', 'openStudentBtn', 'editItems', 'classSettings', 'saveSettingsBtn'])
       $(id).hidden = !active;
-    $('modelSwitch').hidden = !settings.measurementItems.some((i) => i.modelF1 && i.modelF2);
     if (!active) {
       $('invite').close();
       $('editor').close();
@@ -901,7 +900,8 @@ function renderGroupSummary(groups, data) {
 function renderStudent() {
   const official = filteredData(),
     id = $('studentId').value.trim();
-  const options = { showGrid: settings.showGrid, ellipseMode: settings.ellipseMode };
+  const options = { showGrid: settings.showGrid, ellipseMode: settings.ellipseMode, models: modelLayer() };
+  showModelKey('studentModelKey', options.models);
   drawLegend('studentLegend');
   $('groupStats').replaceChildren();
   if (studentGroup === 'all') {
@@ -947,11 +947,6 @@ function renderStudent() {
         )
         .join('')}</tbody></table>`;
   }
-  if (settings.shareModels && settings.measurementItems.some((i) => i.modelF1 && i.modelF2)) {
-    const label = document.createElement('span');
-    label.textContent = '★ モデル値';
-    $('studentLegend').append(label);
-  }
 }
 function bindStudents() {
   $('attachAudio').onclick = () => $('audioFile').click();
@@ -984,15 +979,15 @@ function bindStudents() {
 const demoMode = qparams().get('demo') === '1' && !qparams().has('session') && !qparams().has('role');
 function startDemo() {
   // Synthetic examples for interaction only. F1 and F2 in Hz.
-  // Each row ends with an illustrative model [F1, F2], separate from the two
-  // group centers and spreads. Models never enter the participant records.
+  // The last three pairs are illustrative common, male and female models.
+  // They are synthetic and are never included in participant records or means.
   const vowels = [
-    ['iː', 'sheep', [300, 2380], [354, 2760], 33, 105, [250, 2540]],
-    ['ɪ', 'ship', [418, 1960], [496, 2320], 42, 120, [398, 2200]],
-    ['ɛ', 'bed', [563, 1675], [659, 1990], 46, 115, [575, 1930]],
-    ['æ', 'bad', [762, 1530], [846, 1780], 53, 113, [775, 1930]],
-    ['ʌ', 'cup', [613, 1160], [692, 1370], 50, 99, [605, 1420]],
-    ['uː', 'food', [325, 970], [392, 1280], 40, 116, [293, 1320]],
+    ['iː', 'sheep', [300, 2380], [354, 2760], 33, 105, [250, 2540], [252, 2240], [377, 2990]],
+    ['ɪ', 'ship', [418, 1960], [496, 2320], 42, 120, [398, 2200], [382, 1820], [551, 2460]],
+    ['ɛ', 'bed', [563, 1675], [659, 1990], 46, 115, [575, 1930], [501, 1580], [748, 2020]],
+    ['æ', 'bad', [762, 1530], [846, 1780], 53, 113, [775, 1930], [707, 1545], [889, 1975]],
+    ['ʌ', 'cup', [613, 1160], [692, 1370], 50, 99, [605, 1420], [557, 1020], [756, 1230]],
+    ['uː', 'food', [325, 970], [392, 1280], 40, 116, [293, 1320], [265, 830], [430, 1460]],
   ];
   const examples = [
     [
@@ -1022,7 +1017,7 @@ function startDemo() {
   ];
   const items = vowels.map((vowel, order) => {
     const [sound, word] = vowel;
-    const [modelF1, modelF2] = vowel.at(-1);
+    const [[modelF1, modelF2], [maleModelF1, maleModelF2], [femaleModelF1, femaleModelF2]] = vowel.slice(-3);
     return {
       itemId: 'sample' + order,
       language: 'en',
@@ -1031,6 +1026,10 @@ function startDemo() {
       exampleWord: word,
       modelF1,
       modelF2,
+      maleModelF1,
+      maleModelF2,
+      femaleModelF1,
+      femaleModelF2,
     };
   });
   const count = 108;
