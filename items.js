@@ -1,4 +1,4 @@
-/* esaKITs — F1–F2 Classroom, v1.4.0. Apache License 2.0. */
+/* esaKITs — F1–F2 Classroom, v1.4.1. Apache License 2.0. */
 const palette = ['#0067ac', '#bc4700', '#007963', '#83479b', '#9e3767', '#866000', '#315197', '#3b7831'];
 const symbols = { circle: '●', square: '■', triangle: '▲', diamond: '◆' };
 const markerNames = Object.keys(symbols);
@@ -56,6 +56,23 @@ function styleItems(items) {
     };
   });
 }
+// Common values retain the original field names for existing classes and saved sets.
+const modelGroups = {
+  common: { prefix: 'model', label: '共通', name: '共通モデル' },
+  male: { prefix: 'maleModel', label: '男性', name: '男性モデル' },
+  female: { prefix: 'femaleModel', label: '女性', name: '女性モデル' },
+};
+const modelFields = (group) => [1, 2].map((n) => modelGroups[group].prefix + 'F' + n);
+function modelValues(source) {
+  const result = {};
+  for (const group of Object.keys(modelGroups))
+    for (const field of modelFields(group)) result[field] = source[field] ?? null;
+  return result;
+}
+function hasModel(item, group) {
+  const [f1, f2] = modelFields(group).map((k) => Number(item[k]));
+  return f1 >= 100 && f1 <= 2500 && f2 >= 200 && f2 <= 6000;
+}
 function readItems(raw) {
   let warning = false;
   // Retain legacy keys verbatim. They are also the keys of existing RTDB records.
@@ -86,8 +103,7 @@ function readItems(raw) {
       language: i.language === 'ja' ? 'ja' : 'en',
       phoneme: labelSound(i.phoneme),
       exampleWord: String(i.exampleWord ?? i.itemLabel ?? ''),
-      modelF1: i.modelF1 ?? null,
-      modelF2: i.modelF2 ?? null,
+      ...modelValues(i),
       color: i.color,
       marker: i.marker,
     });
@@ -199,24 +215,117 @@ function parseReferenceCsv(text) {
   setStatus('teacherStatus', skipped ? '一致しない行や範囲外の行を除いて読み込みました。' : '', 'warning');
   return result;
 }
-function drawModels(c, X, Y, L, R, T, B, hits) {
-  if (role === 'student' ? !settings.shareModels : !$('showModel').checked) return;
-  for (const i of settings.measurementItems) {
-    if (!i.modelF1 || !i.modelF2) continue;
-    const x = X(i.modelF2),
-      y = Y(i.modelF1);
+// Selection follows the displayed group, independent of a participant's answer.
+// No group model is inferred from a class mean or from the other group.
+function modelLayer() {
+  const items = settings.measurementItems;
+  const view = role === 'student' ? studentGroup : $('sexFilter').value;
+  const enabled = role === 'student' ? settings.shareModels : $('showModel').checked;
+  const bySex = items.some((i) => hasModel(i, 'male') || hasModel(i, 'female'));
+  const values = [];
+  if (enabled) {
+    for (const item of items) {
+      const common = hasModel(item, 'common');
+      const separate = ['male', 'female'].filter((key) => hasModel(item, key));
+      const groups =
+        common && (view === 'all' || !separate.length)
+          ? ['common']
+          : separate.filter((key) => view === 'all' || view === 'both' || key === view);
+      for (const key of groups) {
+        const [first, second] = modelFields(key);
+        values.push({
+          key,
+          vowelKey: item.itemId,
+          f1: Number(item[first]),
+          f2: Number(item[second]),
+        });
+      }
+    }
+  }
+  const symbols = { common: bySex ? '✦' : '★', male: '★', female: '☆' };
+  const labels = Object.keys(modelGroups)
+    .filter((key) => values.some((v) => v.key === key))
+    .map((key) => symbols[key] + ' ' + F1F2_I18N.t(bySex ? modelGroups[key].name : 'モデル値'));
+  const missing = enabled && bySex && !values.length;
+  return { values, labels, symbols, bySex, missing };
+}
+function showModelKey(id, layer) {
+  const box = $(id);
+  box.replaceChildren();
+  if (role === 'teacher') {
+    $('modelSwitch').hidden = !layer.bySex && !settings.measurementItems.some((i) => hasModel(i, 'common'));
+    $('modelSwitch').querySelector('.modelStar').hidden = layer.bySex;
+  }
+  if (layer.missing) {
+    box.hidden = false;
+    box.textContent = F1F2_I18N.t('この表示のモデル値は未設定です。');
+    return;
+  }
+  box.hidden = !layer.labels.length || (role === 'teacher' && !layer.bySex);
+  if (box.hidden) return;
+  for (const label of layer.labels) {
+    const entry = document.createElement('span');
+    entry.textContent = label;
+    box.append(entry);
+  }
+}
+function drawModels(c, X, Y, L, R, T, B, hits, layer) {
+  const size = c.canvas?.clientWidth < 540 ? 8.5 : 11;
+  for (const row of layer.values) {
+    const x = X(row.f2),
+      y = Y(row.f1);
     if (x < L || x > R || y < T || y > B) continue;
-    drawStar(c, x, y, c.canvas?.clientWidth < 540 ? 8.5 : 11, getColor(i.itemId));
+    // Male is drawn first. If the two values coincide, nest the stars at the true coordinates.
+    const previous =
+      row.key === 'female' &&
+      hits.find(
+        (h) =>
+          h.kind === 'model' &&
+          h.row.vowelKey === row.vowelKey &&
+          h.row.key === 'male' &&
+          h.row.f1 === row.f1 &&
+          h.row.f2 === row.f2
+      );
+    if (previous) {
+      previous.name = '男性・女性モデル';
+      drawStar(c, x, y, size * 1.32, getColor(row.vowelKey), '☆');
+      drawStar(c, x, y, size * 0.65, getColor(row.vowelKey));
+    } else drawStar(c, x, y, size, getColor(row.vowelKey), layer.symbols[row.key]);
     hits.push({
       kind: 'model',
-      name: 'モデル値',
-      row: { vowelKey: i.itemId, f1: i.modelF1, f2: i.modelF2 },
+      name: previous ? '男性・女性モデル' : layer.bySex ? modelGroups[row.key].name : 'モデル値',
+      row,
       x,
       y,
     });
   }
 }
 
+let modelGroup = 'common';
+function updateModelGroups() {
+  $('modelEditor').hidden = !editing.length;
+  for (const button of $('modelGroups').children) {
+    const group = button.dataset.model;
+    button.setAttribute('aria-pressed', String(group === modelGroup));
+    const count = editing.filter((item) => hasModel(item, group)).length;
+    button.querySelector('b').textContent = count;
+  }
+}
+function selectModelGroup(group) {
+  modelGroup = group;
+  updateModelGroups();
+  // Switch only these two fields. Keep phonemes, labels and the item order intact.
+  for (const [j, row] of Array.from($('itemRows').children).entries()) {
+    const item = editing[j];
+    modelFields(group).forEach((field, index) => {
+      const label = row.querySelectorAll('.modelField')[index];
+      label.querySelector('span span').textContent = modelGroups[group].label;
+      const input = label.querySelector('input');
+      input.dataset.field = field;
+      input.value = item[field] ?? '';
+    });
+  }
+}
 let editing = [],
   editingExisting = false,
   dragId = null,
@@ -225,6 +334,7 @@ function showEditor(existing) {
   editingExisting = existing;
   editing = existing ? deepClone(settings.measurementItems) : [];
   initialItems = JSON.stringify(editing);
+  modelGroup = Object.keys(modelGroups).find((key) => editing.some((i) => hasModel(i, key))) || 'common';
   $('editorTitle').textContent = existing ? '測定項目' : '新しい授業を作る';
   $('saveItems').textContent = existing ? '変更を保存' : '授業を開始';
   $('nameStep').hidden = $('second').hidden = existing;
@@ -246,8 +356,7 @@ function appendItems(list) {
       language: v.language || 'en',
       phoneme: v.phoneme || v.label || '',
       exampleWord: v.exampleWord || '',
-      modelF1: v.modelF1 ?? null,
-      modelF2: v.modelF2 ?? null,
+      ...modelValues(v),
       color: v.color,
       marker: v.marker,
     })),
@@ -274,6 +383,7 @@ function listItems() {
   const rows = $('itemRows');
   $('emptyEditor').hidden = !!editing.length;
   $('itemCount').textContent = editing.length;
+  updateModelGroups();
   rows.replaceChildren();
   for (const [j, i] of editing.entries()) {
     const row = document.createElement('div');
@@ -283,13 +393,20 @@ function listItems() {
       <label><span>言語</span><select data-field="language"><option value="en">英語</option><option value="ja">日本語</option></select></label>
       <label><span>音素</span><input type="text" maxlength="24" placeholder="/i/" data-field="phoneme"></label>
       <label class="word"><span>語・項目</span><input type="text" maxlength="80" data-field="exampleWord"></label>
-      ${[1, 2].map((n) => `<label><span>Model F${n} (Hz)</span><input type="text" inputmode="decimal" maxlength="10" data-field="modelF${n}"></label>`).join('')}
+      ${modelFields(modelGroup)
+        .map(
+          (field, index) => `<label class="modelField">
+        <span><span>${modelGroups[modelGroup].label}</span> F${index + 1} (Hz)</span>
+        <input type="text" inputmode="decimal" maxlength="10" data-field="${field}"></label>`
+        )
+        .join('')}
       <div class="arrows"><button aria-label="上へ" title="上へ" ${j === 0 ? 'disabled' : ''}>↑</button><button aria-label="下へ" title="下へ" ${j === editing.length - 1 ? 'disabled' : ''}>↓</button><button aria-label="削除" title="削除">×</button></div>`;
     row.querySelectorAll('[data-field]').forEach((el) => {
       const field = el.dataset.field;
       el.value = i[field] ?? '';
       el.oninput = () => {
-        i[field] = el.value;
+        i[el.dataset.field] = el.value;
+        if (el.closest('.modelField')) updateModelGroups();
         setStatus('editError', '');
       };
     });
@@ -333,17 +450,23 @@ function validateItems() {
   if (!editing.length) throw Error('empty');
   return styleItems(
     editing.map((i, j) => {
-      const phoneme = labelSound(i.phoneme),
-        modelF1 = Number(i.modelF1) || null,
-        modelF2 = Number(i.modelF2) || null;
+      const phoneme = labelSound(i.phoneme);
       function invalid(field, msg) {
         $('itemRows').children[j].querySelector(`[data-field="${field}"]`).focus();
         throw Error(msg);
       }
       if (!phoneme) invalid('phoneme', 'phoneme');
-      if (String(i.modelF1 ?? '').trim() || String(i.modelF2 ?? '').trim()) {
-        if (!(modelF1 >= 100 && modelF1 <= 2500)) invalid('modelF1', 'models');
-        if (!(modelF2 >= 200 && modelF2 <= 6000)) invalid('modelF2', 'models');
+      const models = {};
+      for (const group of Object.keys(modelGroups)) {
+        const [first, second] = modelFields(group);
+        const f1 = String(i[first] ?? '').trim();
+        const f2 = String(i[second] ?? '').trim();
+        if ((f1 || f2) && !hasModel(i, group)) {
+          selectModelGroup(group);
+          invalid(Number(f1) >= 100 && Number(f1) <= 2500 ? second : first, 'models');
+        }
+        models[first] = f1 ? Number(f1) : null;
+        models[second] = f2 ? Number(f2) : null;
       }
       const original = settings.measurementItems?.find((o) => o.itemId === i.itemId);
       const changed = !original || phoneme !== original.phoneme;
@@ -351,14 +474,19 @@ function validateItems() {
         ...i,
         phoneme,
         exampleWord: i.exampleWord.trim(),
-        modelF1,
-        modelF2,
+        ...models,
         ...(changed ? { color: null, marker: null } : {}),
       };
     })
   );
 }
 function bindEditor() {
+  for (const button of $('modelGroups').children) {
+    button.onclick = () => {
+      selectModelGroup(button.dataset.model);
+      setStatus('editError', '');
+    };
+  }
   for (const [group, name] of Object.entries({
     ja: '日本語5母音',
     'en-short': '米国英語・短母音',

@@ -5,7 +5,7 @@
  */
 (function (global) {
   'use strict';
-  const VERSION = '1.4.0',
+  const VERSION = '1.4.1',
     alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const now = () => new Date().toISOString();
   function random(n) {

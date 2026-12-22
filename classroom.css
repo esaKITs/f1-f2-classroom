@@ -1,4 +1,4 @@
-/* esaKITs Classroom 1.4.0 */
+/* esaKITs Classroom 1.4.1 */
 :root {
   --accent: #036b64;
   --accent-soft: #e4f5f1;
@@ -732,6 +732,97 @@ dialog.wide {
 .listHeading {
   margin: 20px 0 9px;
 }
+#modelEditor {
+  background: white;
+  padding: 6px 0 3px;
+}
+.modelHeading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink);
+  font-size: 14px;
+}
+#modelGroups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(100%, 375px);
+  padding: 3px;
+  gap: 3px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #edf3f6;
+}
+#modelGroups button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 14px;
+  color: #374e60;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  min-height: 42px;
+}
+#modelGroups button[aria-pressed='true'] {
+  color: white;
+  background: var(--accent);
+}
+#modelGroups button:hover:not([aria-pressed='true']) {
+  background: #d8e8e9;
+}
+#modelGroups b {
+  background: #fff;
+  color: var(--accent);
+  border-radius: 12px;
+  min-width: 20px;
+  padding: 2px 5px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#editor #modelGuide {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 6px 0;
+  line-height: 1.5;
+}
+#itemRows .modelField > span span {
+  color: #00625b;
+  font-weight: 700;
+}
+.modelKey {
+  display: flex;
+  gap: 3px 18px;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  margin: 6px 0 0;
+}
+.modelKey span { white-space: nowrap; }
+@media (max-width: 715px) {
+  .modelKey {
+    font-size: 13px;
+    gap: 2px 12px;
+  }
+  .modelHeading {
+    display: grid;
+    gap: 5px;
+  }
+  #modelGroups { width: 100%; }
+  #modelGroups button { min-height: 44px; }
+  #editor .modelField > span { white-space: nowrap; }
+}
+@media (max-width: 400px) {
+  #modelGroups button { font-size: 13px; gap: 3px; padding-inline: 2px; }
+  #modelGroups b { min-width: 17px; padding: 2px 3px; font-size: 11px; }
+  #modelGroups:lang(en) { grid-template-columns: 1.15fr 0.85fr 1fr; }
+}
 #itemCount {
   color: var(--accent);
 }
@@ -1129,29 +1220,27 @@ dialog.wide {
     min-height: 35px;
   }
   .itemRow {
-    grid-template-columns: 1fr 1fr 1.4fr;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 8px;
   }
   .ordinal {
-    grid-column: 1;
+    grid-column: 1/3;
     grid-row: 1;
   }
   .arrows {
-    grid-column: 2/4;
+    grid-column: 3/-1;
     grid-row: 1;
     justify-content: end;
   }
   .arrows button {
     min-width: 43px;
   }
-  .itemRow .word {
-    grid-column: 3;
+  .itemRow label {
+    grid-column: span 2;
+    min-width: 0;
   }
-  .itemRow label:nth-child(5) {
-    grid-column: 1/2;
-  }
-  .itemRow label:nth-child(6) {
-    grid-column: 2/4;
+  .itemRow .modelField {
+    grid-column: span 3;
   }
   .itemRow label span {
     font-size: 11px;
@@ -1178,6 +1267,20 @@ dialog.wide {
   }
 }
 @media (max-width: 380px) {
+  #editor .modalTop {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  #editorTitle {
+    font-size: 16px;
+    min-width: 0;
+  }
+  .itemRow label {
+    grid-column: span 3;
+  }
+  .itemRow .word {
+    grid-column: 1/-1;
+  }
   header {
     flex-wrap: wrap;
     gap: 5px;
